@@ -53,6 +53,7 @@ pub struct Status {
     pub binding: Binding,
     pub profile: Option<String>,
     pub activity: String,
+    pub idle: bool,
     pub machines: Option<Vec<Machine>>,
 }
 
@@ -85,6 +86,7 @@ pub fn inspect(session: Identity, listing: Option<&Value>, terminal: Option<&Val
         },
         session,
         activity: "unknown".into(),
+        idle: false,
         profile: None,
         machines,
     };
@@ -131,5 +133,6 @@ pub fn inspect(session: Identity, listing: Option<&Value>, terminal: Option<&Val
         _ => "unknown",
     }
     .into();
+    result.idle = matches!(result.activity.as_str(), "idle" | "finished");
     result
 }

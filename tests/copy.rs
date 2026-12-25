@@ -1,5 +1,4 @@
-#[path = "../src/workspace.rs"]
-mod workspace;
+use connectoid::workspace;
 
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};

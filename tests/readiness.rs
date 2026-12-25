@@ -1,8 +1,7 @@
 // Readiness tests run against the injected hc runner, plus one real /bin/sh
 // run of the fixed remote check. No network, no real host, no hc binary.
 
-#[path = "../src/environment.rs"]
-mod environment;
+use connectoid::environment;
 
 use environment::{Completed, Requirements, Runner, STATIC_CHECK, State, probe, probe_with};
 use serde_json::json;

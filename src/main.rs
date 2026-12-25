@@ -8,7 +8,11 @@ fn main() -> Result<()> {
             let current = Identity::here(id, cwd)?;
             println!("{}", serde_json::to_string(&status(current))?);
         }
-        _ => bail!("usage: connectoid status SESSION_ID CWD"),
+        [cmd, machine] if cmd == "check" => println!(
+            "{}",
+            serde_json::to_string(&connectoid::environment::preflight(machine, false)?)?
+        ),
+        _ => bail!("usage: connectoid status SESSION_ID CWD | check MACHINE"),
     }
     Ok(())
 }

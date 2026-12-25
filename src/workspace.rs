@@ -220,7 +220,7 @@ fn walk_verify(
     Ok(())
 }
 
-fn build_manifest(root: &Path) -> Result<BTreeMap<String, String>> {
+pub(crate) fn build_manifest(root: &Path) -> Result<BTreeMap<String, String>> {
     let mut manifest = BTreeMap::new();
     for rel in git_files(root)? {
         validate_key(&rel)?;
@@ -280,7 +280,7 @@ fn collect_git_metadata(
     Ok(())
 }
 
-fn git_toplevel(cwd: &Path) -> Result<PathBuf> {
+pub(crate) fn git_toplevel(cwd: &Path) -> Result<PathBuf> {
     let output = Command::new("git")
         .arg("-C")
         .arg(cwd)

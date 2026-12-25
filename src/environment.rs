@@ -148,7 +148,34 @@ pub fn probe_with(
     Ok(evaluate(machine, requirements, facts))
 }
 
-fn valid_machine(name: &str) -> bool {
+/// Compare both loaded-code candidates. The bootstrap can stay identical across rebuilds.
+pub fn preflight(machine: &str, antigravity: bool) -> Result<Readiness> {
+    use crate::transport::{Remote, digest};
+    let root = std::path::PathBuf::from(
+        std::env::var_os("PI_FABRIC_ROOT")
+            .context("set PI_FABRIC_ROOT to the local Fabric package")?,
+    )
+    .join("dist");
+    let pi = Command::new("pi").arg("--version").output()?;
+    ensure!(pi.status.success(), "cannot read Pi version");
+    let needs = Requirements {
+        pi: String::from_utf8(pi.stdout)?.trim().into(),
+        fabric_sha256: digest(&std::fs::read(root.join("extension-bootstrap.js"))?),
+        antigravity,
+    };
+    let mut report = probe(machine, &needs)?;
+    if report.state == State::Ready {
+        let installed = Remote {machine}.exec(r#"root=${PI_FABRIC_ROOT:-$HOME/.pi/agent/npm/node_modules/pi-fabric}; sha256sum < "$root/dist/extension.js""#, &[], &[])?;
+        let expected = digest(&std::fs::read(root.join("extension.js"))?);
+        if installed.split_whitespace().next() != Some(&expected) {
+            report.state = State::UpdateNeeded;
+            report.detail = Some("Fabric runtime differs despite matching bootstrap".into());
+        }
+    }
+    Ok(report)
+}
+
+pub fn valid_machine(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
