@@ -3,39 +3,100 @@ set -eu
 : "${FIXTURE:?}"
 case "$1" in
   machine) printf '{"machines":[{"name":"fixture","state":"connected"}]}\n' ;;
-  ls) printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"}],"machines":[{"name":"fixture","state":"connected"}]}\n' ;;
+  ls)
+    if [ "$MODE" = cancel ]; then "$CONNECTOID_BIN" cancel B; fi
+    if [ "$MODE" = retry ] && [ ! -f "$FIXTURE/held" ]; then
+      touch "$FIXTURE/held"; printf '{"machines":[],"terminals":[]}\n'; exit
+    fi
+    printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"}],"machines":[{"name":"fixture","state":"connected"}]}\n' ;;
   get)
+    state=live; turn=4; activity=idle; id=B; pid=${CONNECTOID_PI_PID:-101}
     case "$2" in
-      t2) state=live; test ! -e "$FIXTURE/closed" || state=finished; cwd=$SOURCE ;;
-      fixture/t3) state=live; cwd=$(cat "$FIXTURE/cwd") ;;
+      t2)
+        test ! -e "$FIXTURE/closed" || state=finished; cwd=$SOURCE
+        if [ "$MODE" = wrong ]; then id=A; fi
+        if [ "$MODE" = switch ] && [ -f "$HOME/.local/state/connectoid/B.json" ]; then touch "$FIXTURE/busy"; fi
+        if [ "$MODE" = cancel ] || [ "$MODE" = switch ]; then activity=working; fi
+        if [ "$MODE" = retry ] && [ -e "$FIXTURE/held" ] && [ ! -e "$FIXTURE/was-busy" ]; then
+          touch "$FIXTURE/was-busy"; activity=working
+        fi
+        if [ -f "$FIXTURE/another-turn" ]; then turn=5; fi
+        if [ "$MODE" = replaced ] && [ -f "$FIXTURE/injected" ]; then pid=$((pid+1)); fi ;;
+      fixture/t3) cwd=$(cat "$FIXTURE/cwd"); if [ "$MODE" = failed-resume ]; then state=finished; fi ;;
+      t4) cwd=$SOURCE ;;
       *) exit 91 ;;
     esac
-    jq -nc --arg addr "$2" --arg cwd "$cwd" --arg state "$state" '{address:$addr,created_ms:42,turn:4,state:$state,labels:{"reflex.session":"B"},status:{app:"pi",state:"idle"},foreground:{cwd:$cwd}}' ;;
+    jq -nc --arg addr "$2" --arg cwd "$cwd" --arg state "$state" --arg activity "$activity" --arg id "$id" --argjson turn "$turn" --argjson pid "$pid" '{address:$addr,created_ms:42,pid:$pid,keep:false,rm:false,turn:$turn,state:$state,reported:true,labels:{"reflex.session":$id},status:{app:"pi",state:$activity},foreground:{cwd:$cwd,pid:$pid}}' ;;
   exec)
-    test "$2" = --on && test "$3" = fixture
+    test "$2" = --on && test "$3" = fixture || exit 89
     shift 3
     if [ "$1" = -i ]; then shift; fi
-    test "$1" = --timeout && test "$3" = -- && test "$4" = sh
+    test "$1" = --timeout && test "$3" = -- && test "$4" = sh || exit 90
     shift 3
+    case "${4:-}" in
+      *'tar --no-same-owner'*)
+        case "$MODE" in
+          cancel-copy) "$CONNECTOID_BIN" cancel B ;;
+          retry) touch "$FIXTURE/another-turn" ;;
+          replaced) touch "$FIXTURE/injected" ;;
+          blocked|symlink)
+            # Extraction claims success. Change only the disposable destination afterwards.
+            "$@"; test "$6" = "${6#"$FIXTURE/vps/"}" && exit 92
+            mv "$6/edit" "$FIXTURE/saved"
+            if [ "$MODE" = blocked ]; then mkdir "$6/edit"; touch "$6/edit/keep"; else ln -s "$FIXTURE/saved" "$6/edit"; fi
+            touch "$FIXTURE/injected"; exit 0 ;;
+        esac ;;
+      *'sha256sum < "$root/dist/extension.js"'*) if [ "$MODE" = stale ]; then touch "$FIXTURE/injected"; echo stale; exit; fi ;;
+    esac
     export HOME="$FIXTURE/vps"
     cd "$HOME"
     exec "$@" ;;
   kill)
-    test "$2" = t2 && test ! -e "$FIXTURE/closed"
+    test "$2" = t2 && test ! -e "$FIXTURE/closed" || exit 94
+    if [ "$MODE" = refuse-close ]; then exit 93; fi
     printf 'close"}}\n' >> "$FIXTURE/B.jsonl"
     touch "$FIXTURE/closed" ;;
   run)
-    test -e "$FIXTURE/closed"
+    address=t4; parent=yes
     while [ "$1" != -- ]; do
-      case "$1" in --cwd) cwd=$2 ;; --on) test "$2" = fixture ;; esac
+      case "$1" in --cwd) cwd=$2 ;; --on) test "$2" = fixture; address=fixture/t3 ;; --no-parent) parent=no ;; esac
       shift
     done
     shift
-    test "$1" = pi && test "$2" = --session && test "$4" = -e
+    test "$parent" = no
+    if [ "$1" = env ]; then
+      test "$cwd" = "$SOURCE" || exit 87
+      if [ "$MODE" = switch ]; then
+        timeout 12s "$@" > "$FIXTURE/submitted" 2>&1 </dev/null &
+        # Do not return to Pi until the real Rust mover is waiting for idle.
+        for _ in $(seq 1 100); do
+          if [ -e "$FIXTURE/busy" ]; then printf '{"address":"t8"}\n'; exit; fi
+          sleep 0.03
+        done
+        exit 95
+      fi
+      test "$MODE" = pair || exit 87
+      # Pi restores missing thinking settings on open. Link the final entry to that leaf.
+      leaf=$(tail -1 "$FIXTURE/B.jsonl" | jq -er 'select(.type=="thinking_level_change").id')
+      printf '{"type":"message","id":"a2","parentId":"%s","message":{"role":"user","timestamp":2,"content":"completed before ' "$leaf" >> "$FIXTURE/B.jsonl"
+      "$@" > "$FIXTURE/submitted"
+      printf '{"address":"t8"}\n'; exit
+    fi
+    test -e "$FIXTURE/closed"
+    test "$1" = pi && test "$2" = --session && test "$4" = -e || exit 88
+    echo "$address" >> "$FIXTURE/launches"
+    jq -nc --arg cwd "$cwd" --args '{cwd:$cwd,argv:$ARGS.positional}' -- "$@" > "$FIXTURE/argv"
     printf '%s' "$cwd" > "$FIXTURE/cwd"
-    export HOME="$FIXTURE/vps" HC_TERMINAL_ID=t3 PI_CODING_AGENT_DIR="$FIXTURE/vps/.pi/agent"
+    if [ "$MODE" = ambiguous ]; then exit 83; fi
+    if [ "$address" = fixture/t3 ]; then
+      if [ "$MODE" = failed-resume ]; then printf '{"address":"fixture/t3"}\n'; exit; fi
+      export HOME="$FIXTURE/vps" HC_TERMINAL_ID=t3 PI_CODING_AGENT_DIR="$FIXTURE/vps/.pi/agent"
+    else
+      export HC_TERMINAL_ID=t4
+    fi
     cd "$cwd"
     bun "$RECEIVER" "$3" "$5" > "$FIXTURE/receiver.log" 2>&1
-    printf '{"address":"fixture/t3"}\n' ;;
+    if [ "$MODE" = late ]; then exit 82; fi
+    printf '{"address":"%s"}\n' "$address" ;;
   *) exit 90 ;;
 esac

@@ -39,6 +39,7 @@ struct Move<'a> {
     session: Identity,
     pane: String,
     born: u64,
+    pid: u64,
     turn: Cell<Option<u64>>,
     file: PathBuf,
     parent: PathBuf,
@@ -59,11 +60,19 @@ pub fn run(session: Identity, file: PathBuf, machine: &str, parent: PathBuf) -> 
     let born = row["created_ms"]
         .as_u64()
         .context("missing Core creation time")?;
+    let pid = match env::var("CONNECTOID_PI_PID") {
+        Ok(pid) => pid.parse().context("invalid source PID")?,
+        Err(_) => row["foreground"]["pid"]
+            .as_u64()
+            .context("missing foreground PID")?,
+    };
+    ensure!(pid > 0, "invalid source PID");
     let _owner = q.claim()?;
     let mut job = Move {
         session,
         pane,
         born,
+        pid,
         turn: Cell::new(None),
         file,
         parent,
@@ -108,7 +117,12 @@ impl Move<'_> {
         let label = t["labels"]["reflex.session"].as_str().unwrap_or_default();
         if status.binding != Binding::Labelled
             || (label != self.session.id && Path::new(label) != self.file)
-            || t["reported"] == false
+            // Core kills the entire terminal, not just its foreground process.
+            || t["reported"] != true
+            || t["pid"] != self.pid
+            || t["foreground"]["pid"] != self.pid
+            || t["keep"] != false
+            || t["rm"] != false
             || status.profile.is_some()
             || t["created_ms"] != self.born
             || t["status"]["app"] != "pi"
@@ -183,7 +197,12 @@ impl Move<'_> {
                     return Launch::Refused;
                 }
                 if t["state"] == "live"
+                    && t["reported"] == true
                     && t["status"]["app"] == "pi"
+                    && matches!(
+                        t["status"]["state"].as_str(),
+                        Some("idle" | "done" | "finished")
+                    )
                     && t["foreground"]["cwd"].as_str() == cwd.to_str()
                 {
                     let raw = if local {

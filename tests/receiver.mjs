@@ -11,13 +11,24 @@ const manager = SessionManager.open(file);
 assert.equal(manager.getSessionId(), 'B');
 assert.equal(manager.getCwd(), cwd);
 const entries = manager.getEntries();
-assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker','completed before close']);
+if (process.env.MODE === 'pair') {
+  assert.deepEqual(entries.map(e=>e.type),['message','thinking_level_change','message']);
+  assert.equal(entries[2].parentId,entries[1].id);
+  assert.equal(entries[1].parentId,entries[0].id);
+  assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker',undefined,'completed before close']);
+} else {
+  assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker','completed before close']);
+}
 const fixture = fauxProvider({provider:'offline-receiver', tokensPerSecond:100000});
 const model = fixture.getModel();
 let delivered = false;
 fixture.setResponses([
   fauxAssistantMessage([fauxToolCall('fabric_exec',{code:`return await pi.read('edit')`})],{stopReason:'toolUse'}),
   context => {
+    const history = JSON.stringify(context.messages);
+    assert.match(history,/B-only marker/);
+    assert.match(history,/completed before close/);
+    assert.doesNotMatch(history,/A-only marker|Local A question/);
     const result = context.messages.at(-1);
     assert.equal(result.role, 'toolResult');
     assert.match(result.content[0].text, /uncommitted-B/);

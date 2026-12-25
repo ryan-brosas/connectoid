@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent';
+import { fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai';
+
+const { FIXTURE, SOURCE: cwd, PI_CODING_AGENT_DIR: agentDir } = process.env;
+const fixture = fauxProvider({provider:'offline-pair', tokensPerSecond:100000});
+const model = fixture.getModel();
+const open = async id => {
+  const loader = new DefaultResourceLoader({cwd, agentDir, noExtensions:true, noSkills:true,
+    noThemes:true, noContextFiles:true, noPromptTemplates:true, additionalExtensionPaths:[resolve('pi/index.ts')],
+    extensionFactories:[pi=>pi.registerProvider(model.provider,{api:model.api,baseUrl:'http://offline.invalid',apiKey:'fixture',models:[model],streamSimple:fixture.provider.streamSimple})]});
+  await loader.reload();
+  assert.deepEqual(loader.getExtensions().errors,[]);
+  const sessionManager = SessionManager.open(join(FIXTURE,`${id}.jsonl`));
+  return (await createAgentSession({cwd,agentDir,sessionManager,resourceLoader:loader})).session;
+};
+const a = await open('A');
+const b = await open('B');
+try {
+  let approved = false;
+  const notes = [];
+  await b.bindExtensions({onError:e=>console.error(e.error),uiContext:{...b.extensionRunner.getUIContext(), notify:m=>notes.push(m), confirm: async (_title,msg)=> {
+    assert.match(msg,/B \(t2\)/); assert.match(msg,/fixture:/); return approved;
+  }}});
+  await a.bindExtensions({});
+  const request = `/connectoid move fixture ${FIXTURE}/vps/work`;
+  await b.prompt(request);
+  assert.equal(JSON.parse(notes.at(-1)).state,'declined');
+  assert(!existsSync(join(FIXTURE,'closed')));
+  approved=true;
+  await b.prompt(request);
+  assert.equal(JSON.parse(notes.at(-1)).state,'submitted');
+  if (process.env.MODE === 'pair') assert.equal(readFileSync(join(FIXTURE,'vps/delivered'),'utf8'),'B');
+  else {
+    assert.equal(JSON.parse(readFileSync(join(process.env.HOME,'.local/state/connectoid/B.json'))),'queued');
+    await b.reload();
+    assert.equal(JSON.parse(readFileSync(join(process.env.HOME,'.local/state/connectoid/B.json'))),'cancelled');
+  }
+  fixture.setResponses([context=>{
+    assert.match(JSON.stringify(context.messages),/A-only marker/);
+    assert.doesNotMatch(JSON.stringify(context.messages),/B-only marker|Read edit in/);
+    return fauxAssistantMessage('A answers locally');
+  }]);
+  await a.setModel(model);
+  await a.prompt('Local A question');
+  assert.equal(a.messages.at(-1).content[0].text,'A answers locally');
+  if (process.env.MODE === 'pair') console.log('A answered locally after B received the Fabric read. Both providers scripted.');
+} finally { await a.dispose(); await b.dispose(); }

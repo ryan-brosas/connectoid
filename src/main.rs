@@ -10,7 +10,10 @@ fn main() -> Result<()> {
         }
         [cmd, machine] if cmd == "check" => println!(
             "{}",
-            serde_json::to_string(&connectoid::environment::preflight(machine, false)?)?
+            serde_json::to_string(&connectoid::environment::preflight(
+                machine,
+                std::env::var_os("CONNECTOID_REQUIRE_AGY").is_some()
+            )?)?
         ),
         [cmd, id] if cmd == "progress" => println!(
             "{}",
