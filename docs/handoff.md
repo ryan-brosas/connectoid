@@ -129,7 +129,21 @@ Cargo 1.100.1 and Forge 0.2.3 each passed 24 Rust tests against the unchanged lo
 
 **Timing at `ffa7690`.** Five warm runs after one discarded pair, default Forge release, local disposable homes and simulated Core. Median read-only check: 58 ms current (51–64), 57 ms stale (51–64). Median setup, from the last receipt-file check through the first post-probe workspace recheck: 1,900 ms current (1,837–2,358), 2,221 ms with update (2,197–2,471). Each current run installed zero copies. Each stale run installed one on the selected host. This measures setup, not network transfer or model latency. On the actual connected VPS, five warm alternating read-only checks took 2,272 ms median at `d2ef06f` and 2,745 ms at `ffa7690`. Both reported drift. The baseline had no successful update path.
 
-**Live gate.** The connected `vps` reports Pi 1.11.0, a different Fabric build and no `agy` on the checked PATH. No VPS installation, project transfer, model turn, close or disconnect has run. Get an approved disposable project and VPS parent, verify model access and confirm Move in B. Check A’s answer before disconnecting Omarchy, then B’s history and Fabric read. Repeat busy and cancelled. See the [acceptance checklist](planning/translation-plan.md#pr-4-move-b-and-recover-if-it-fails).
+### Live VPS handoff
+
+On 2026-12-25, the owner approved `/home/utopia/connectoid-dogfood` on `vps`. Core's SSH target resolved to the VPS's Tailscale address. Pi 1.11.0 answered a test prompt with its own login before the move. We did not copy provider credentials or change network settings. The fixture ignored `/.pi/fabric/` to keep local mesh and cache files out of the transfer.
+
+**Refusal at `29a1acb`.** The first confirmed move installed the selected Fabric build alongside the configured package. The probe read the file, but the next checksum check rejected `.git/index`. B stayed open. On a private copy, `GIT_TRACE2_EVENT` showed that a startup `git status` with `core.untrackedCache=true` rewrote the untracked cache for the new path. The staged blob had not changed. The same probe with `GIT_OPTIONAL_LOCKS=0` read the marker without changing any index bytes.
+
+**Fix at `64576c1`.** `src/fabric.rs` sets that variable only for the readiness probe. The manifest still covers the entire index. `tests/local-move.sh ok` and `pair` replay the Git scan and compare the two indexes. The old release failed `ok` on the index difference. Both patched releases passed both cases. The [local checks](#reproduce-the-checks) passed 25 Rust tests per toolchain, all 26 release scenarios, 5 rail tests and 29 daemon tests. The default Forge release matched a rebuild without the store. Its SHA-256 was `7f8317ab5a264dc53d88fa13ed898e2d3f73b57efc9b5a150b01a6f9b3d69179`.
+
+**Connected results.** Two labelled Pi sessions shared a Git checkout. Each had a separate test string. We used `/connectoid move vps /home/utopia/connectoid-dogfood` in the selected Pi, checked `progress` and compared the [outcomes](#local-move-outcomes) with Core and both transcripts.
+
+- **Idle B, Forge.** Core reported B finished locally and removed it from the live list. A answered locally. B resumed on the VPS with the original ID and mapped directory. After the header, the source records matched the destination prefix byte for byte. No A transcript arrived. The committed blob, staged blob, unstaged edit and untracked file all matched. Each recalled its own marker. B's new `fabric_exec` result and answer both contained the exact edit, which was absent from the prompt and earlier turns.
+- **Cancelled, Cargo.** A second disposable B was waiting for a local tool result. We confirmed Move, verified `queued` and used `/connectoid cancel`. The outcome recorded zero uploads. No new directory, remote session or pane appeared. B completed its original turn locally.
+- **Busy B, Cargo.** We repeated the request during another tool call and let the turn finish. One B resumed automatically. The final answer appeared once in its history. B recalled that answer and its own marker and read the edit through Fabric. A answered locally. Neither received the other's follow-up.
+
+Both moves reused the verified Fabric build without uploading it again. We exited the test sessions and retained the private copies. **Omarchy stayed online.** The [offline run](planning/translation-plan.md#pr-4-move-b-and-recover-if-it-fails) still needs an agreed disconnect and an independent way to reach the VPS. `agy` was not on the VPS path. No Antigravity or skill check ran.
 
 ### Dogfood measurements
 

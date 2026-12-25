@@ -4,9 +4,9 @@
 
 ## Resume here
 
-**Next: verify the selected VPS before the live handoff.** The [translation checklist](translation-plan.md#reading-the-checklist) separates local proof from live acceptance. A confirmed move now stages and exercises the selected Omarchy Fabric build in disposable tests. The [read-only VPS check](../handoff.md#selected-destination-checks) still reports `update_needed`. It did not install anything.
+**Next: agree on the Omarchy disconnect and independent VPS access.** The owner approved `/home/utopia/connectoid-dogfood` on `vps`. The [connected handoffs](../handoff.md#live-vps-handoff) passed with both builds at `64576c1`. A answered locally. Idle and busy B resumed on the VPS and read the uncommitted edit through Fabric. A queued cancellation left B local and transferred nothing.
 
-Get approval for the disposable VPS workspace before transferring anything. `/home/utopia/connectoid-dogfood` was unused at inspection. Verify model access there and confirm Move once in B. Check the [local outcome record](../handoff.md#local-move-outcomes) during the [A/B, busy and cancellation checks](translation-plan.md#pr-4-move-b-and-recover-if-it-fails). Agree on the Omarchy disconnect before testing offline behavior. PR 5 waits for that proof. [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination) remains open.
+Repeat the [A/B check](translation-plan.md#pr-4-move-b-and-recover-if-it-fails) with a fresh disposable pair. Verify A before disconnecting Omarchy. From a separate client, ask B for its marker and a new file read after the disconnect. The [independent setup check](translation-plan.md#pr-3-check-the-selected-vps) also needs selected skills and a real Antigravity reply. `agy` was missing. Keep PR 5 on hold. [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination) remains open.
 
 The [reference checks](reflex-notes.md#reference-checks-to-rerun) passed, but the [two-home experiment](reflex-notes.md#two-disposable-homes) reproduced an overwrite and a missing file after a successful `sync`. Preserve the queue and recovery behavior. Apply Q8 and Q10 before closing the original Pi session.
 
