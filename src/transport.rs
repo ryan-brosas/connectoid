@@ -112,7 +112,12 @@ impl Remote<'_> {
         Ok(())
     }
 
-    pub fn project(&self, src: &Path, dest: &Path, files: &BTreeMap<String, String>) -> Result<()> {
+    pub fn project(
+        &self,
+        src: &Path,
+        dest: &Path,
+        files: &BTreeMap<String, String>,
+    ) -> Result<String> {
         let archive = tempfile::NamedTempFile::new()?;
         let ok = Command::new("tar")
             .args(["-cf", "-"])
@@ -144,16 +149,25 @@ impl Remote<'_> {
         let manifest = dest.with_extension("sha256");
         self.upload(&manifest, sums.as_bytes(), &digest(sums.as_bytes()))?;
         self.exec(r#"umask 077; mkdir -- "$1"; cd "$1"; tar --no-same-owner -xf "$2"; rm -- "$2"; sha256sum --strict --status -c "$3""#, &[dest.to_str().unwrap(),tar.to_str().unwrap(),manifest.to_str().unwrap()], &[])?;
-        Ok(())
+        Ok(digest(sums.as_bytes()))
     }
 
-    pub fn recheck(&self, root: &Path) -> Result<()> {
+    pub fn recheck(&self, root: &Path, manifest: &str, cwd: &Path) -> Result<()> {
         ensure!(clean_path(root), "invalid remote root");
         self.exec(
-            r#"cd "$1"; sha256sum --strict --status -c "$2""#,
+            r#"test "$(realpath -- "$1")" = "$1"
+cd "$1"
+test -d "$4" && test "$(realpath -- "$4")" = "$4" || exit 1
+test ! -L "$2"; test -f "$2"
+actual=$(sha256sum < "$2"); test "${actual%% *}" = "$3"
+invalid=$(find . ! -type d ! -type f -print -quit); test -z "$invalid"
+test "$(find . -type f -printf x | wc -c)" -eq "$(wc -l < "$2")"
+sha256sum --strict --status -c "$2""#,
             &[
                 root.to_str().unwrap(),
                 root.with_extension("sha256").to_str().unwrap(),
+                manifest,
+                cwd.to_str().context("invalid cwd")?,
             ],
             &[],
         )?;

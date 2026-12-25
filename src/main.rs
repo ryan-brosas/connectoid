@@ -12,7 +12,28 @@ fn main() -> Result<()> {
             "{}",
             serde_json::to_string(&connectoid::environment::preflight(machine, false)?)?
         ),
-        _ => bail!("usage: connectoid status SESSION_ID CWD | check MACHINE"),
+        [cmd, id] if cmd == "progress" => println!(
+            "{}",
+            serde_json::to_string(&connectoid::mover::queue(id)?.phase()?)?
+        ),
+        [cmd, id] if cmd == "cancel" => connectoid::mover::queue(id)?.cancel()?,
+        [cmd, id, cwd, file, machine, parent, confirm]
+            if cmd == "move" && confirm == "--confirm" =>
+        {
+            let phase = connectoid::mover::run(
+                Identity::here(id, cwd)?,
+                file.into(),
+                machine,
+                parent.into(),
+            )?;
+            println!("{}", serde_json::to_string(&phase)?);
+            if phase != connectoid::handoff::Phase::DestinationReady {
+                bail!("handoff not completed");
+            }
+        }
+        _ => bail!(
+            "usage: connectoid status ID CWD | check MACHINE | move ID CWD FILE MACHINE PARENT --confirm | progress ID | cancel ID"
+        ),
     }
     Ok(())
 }

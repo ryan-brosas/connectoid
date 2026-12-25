@@ -65,7 +65,17 @@ pub fn attempt(driver: &mut impl Driver) -> Result<Phase> {
     if !driver.enter(Copying)? {
         return Ok(Cancelled);
     }
-    driver.stage()?;
+    if let Err(error) = driver.stage() {
+        // Lost transport and a turn which changed the workspace both need a fresh copy.
+        let interrupted = matches!(driver.source(), Source::Disconnected | Source::Busy);
+        if !driver.enter(if interrupted { Queued } else { Refused })? {
+            return Ok(Cancelled);
+        }
+        if interrupted {
+            return Ok(Queued);
+        }
+        return Err(error);
+    }
     match driver.source() {
         Source::Ready => (),
         Source::Changed => return Ok(Refused),

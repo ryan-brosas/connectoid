@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+: "${FIXTURE:?}"
+case "$1" in
+  machine) printf '{"machines":[{"name":"fixture","state":"connected"}]}\n' ;;
+  ls) printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"}],"machines":[{"name":"fixture","state":"connected"}]}\n' ;;
+  get)
+    case "$2" in
+      t2) state=live; test ! -e "$FIXTURE/closed" || state=finished; cwd=$SOURCE ;;
+      fixture/t3) state=live; cwd=$(cat "$FIXTURE/cwd") ;;
+      *) exit 91 ;;
+    esac
+    jq -nc --arg addr "$2" --arg cwd "$cwd" --arg state "$state" '{address:$addr,created_ms:42,turn:4,state:$state,labels:{"reflex.session":"B"},status:{app:"pi",state:"idle"},foreground:{cwd:$cwd}}' ;;
+  exec)
+    test "$2" = --on && test "$3" = fixture
+    shift 3
+    if [ "$1" = -i ]; then shift; fi
+    test "$1" = --timeout && test "$3" = -- && test "$4" = sh
+    shift 3
+    export HOME="$FIXTURE/vps"
+    cd "$HOME"
+    exec "$@" ;;
+  kill)
+    test "$2" = t2 && test ! -e "$FIXTURE/closed"
+    printf 'close"}}\n' >> "$FIXTURE/B.jsonl"
+    touch "$FIXTURE/closed" ;;
+  run)
+    test -e "$FIXTURE/closed"
+    while [ "$1" != -- ]; do
+      case "$1" in --cwd) cwd=$2 ;; --on) test "$2" = fixture ;; esac
+      shift
+    done
+    shift
+    test "$1" = pi && test "$2" = --session && test "$4" = -e
+    printf '%s' "$cwd" > "$FIXTURE/cwd"
+    export HOME="$FIXTURE/vps" HC_TERMINAL_ID=t3 PI_CODING_AGENT_DIR="$FIXTURE/vps/.pi/agent"
+    cd "$cwd"
+    bun "$RECEIVER" "$3" "$5" > "$FIXTURE/receiver.log" 2>&1
+    printf '{"address":"fixture/t3"}\n' ;;
+  *) exit 90 ;;
+esac
