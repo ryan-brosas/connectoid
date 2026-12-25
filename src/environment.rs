@@ -28,7 +28,7 @@ if [ -f "$f" ]; then
   fi
 fi
 agy=0
-if command -v agy >/dev/null 2>&1; then
+if command -v "${AGY_BIN:-agy}" >/dev/null 2>&1; then
   agy=1
 fi
 printf 'pi=%s\nfabric=%s\nagy=%s\n' "$pi" "$fabric" "$agy""#;

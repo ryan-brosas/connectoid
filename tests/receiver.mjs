@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
-import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent';
+import { createAgentSessionFromServices, createAgentSessionServices, SessionManager } from '@earendil-works/pi-coding-agent';
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 
 const [sessionFlag, file, extensionFlag, entry, receiptFlag, receipt] = process.argv.slice(2);
@@ -20,6 +20,10 @@ if (process.env.MODE === 'pair') {
   assert.equal(entries[2].parentId,entries[1].id);
   assert.equal(entries[1].parentId,entries[0].id);
   assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker',undefined,'completed before close']);
+} else if (['agy-ok','agy-fallback'].includes(process.env.MODE)) {
+  assert.deepEqual(entries.map(e=>e.type),['message','model_change','message']);
+  assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker',undefined,'completed before close']);
+  assert.equal(entries[2].parentId,entries[1].id);
 } else if (sourceCheck) {
   assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker']);
 } else {
@@ -27,6 +31,7 @@ if (process.env.MODE === 'pair') {
 }
 const fixture = fauxProvider({provider:'offline-receiver', tokensPerSecond:100000});
 const model = fixture.getModel();
+if (process.env.MODE === 'agy-ok') Object.assign(model, {provider:'antigravity', id:'fixture-agy', api:'agy-bridge', baseUrl:'agy-bridge://antigravity'});
 let delivered = false;
 fixture.setResponses([
   fauxAssistantMessage([fauxToolCall('fabric_exec',{code:`return await pi.read('edit')`})],{stopReason:'toolUse'}),
@@ -47,15 +52,21 @@ fixture.setResponses([
     return fauxAssistantMessage('read the workspace');
   },
 ]);
-const loader = new DefaultResourceLoader({cwd,agentDir,noExtensions:process.env.MODE !== 'pair',noSkills:true,noPromptTemplates:true,noThemes:true,noContextFiles:true,
- additionalExtensionPaths:sourceCheck ? [entry] : [entry,receipt],
- extensionFactories:[pi=>pi.registerProvider(model.provider,{api:model.api,baseUrl:'http://offline.invalid',apiKey:'fixture',models:[model],streamSimple:fixture.provider.streamSimple})]});
-await loader.reload();
-assert.deepEqual(loader.getExtensions().errors,[]);
-const {session} = await createAgentSession({cwd,agentDir,sessionManager:manager,resourceLoader:loader});
+const services = await createAgentSessionServices({cwd,agentDir,resourceLoaderOptions:{
+  noExtensions:process.env.MODE !== 'pair',noSkills:true,noPromptTemplates:true,noThemes:true,noContextFiles:true,
+  additionalExtensionPaths:sourceCheck ? [entry] : [entry,receipt],
+  extensionFactories:[pi=>pi.registerProvider(model.provider,{api:model.api,baseUrl:model.baseUrl,apiKey:'fixture',models:[model],streamSimple:fixture.provider.streamSimple})],
+}});
+assert.deepEqual(services.resourceLoader.getExtensions().errors,[]);
+const {session} = await createAgentSessionFromServices({services,sessionManager:manager});
 try {
  await session.bindExtensions({onError:e=>console.error(e.error)});
- await session.setModel(model);
+ if (process.env.MODE === 'agy-ok') {
+   assert.equal(session.model?.provider,'antigravity');
+   assert.equal(session.model?.id,'fixture-agy');
+ } else if (process.env.MODE === 'agy-fallback') {
+   assert.equal(session.model?.provider,'offline-receiver');
+ } else await session.setModel(model);
  await session.prompt('Read edit in the resumed workspace.');
  assert(delivered, 'Fabric read did not reach the waiting consumer');
  assert.equal(session.messages.at(-1).content[0].text,'read the workspace');

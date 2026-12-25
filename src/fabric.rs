@@ -134,6 +134,7 @@ impl Installation {
         host: &Remote<'_>,
         dir: &Path,
         cwd: &Path,
+        agy: &crate::antigravity::Antigravity,
         active: impl Fn() -> Result<()>,
     ) -> Result<()> {
         let mut candidate = self.root.clone();
@@ -192,10 +193,12 @@ printf %s "$stage""#,
         let proof = host.exec(r#"export PATH="$HOME/.local/bin:$PATH"
 cd "$3"
 test ! -e "$3/probe.json"
-GIT_OPTIONAL_LOCKS=0 CONNECTOID_WORKSPACE="$2" CONNECTOID_PROBE=1 timeout 35s pi --offline --mode rpc --no-session -e "$1/dist/extension-bootstrap.js" -e "$3/receipt.ts" </dev/null >/dev/null
-cat -- "$3/probe.json""#, &[path,cwd.to_str().unwrap(),dir.to_str().unwrap()], &[])
+if [ -n "$4" ]; then export AGY_ENGINE=acp; fi
+GIT_OPTIONAL_LOCKS=0 CONNECTOID_PROBE_AGY="$4" CONNECTOID_WORKSPACE="$2" CONNECTOID_PROBE=1 timeout 35s pi --offline --mode rpc --no-session -e "$1/dist/extension-bootstrap.js" -e "$3/receipt.ts" </dev/null >/dev/null
+cat -- "$3/probe.json""#, &[path,cwd.to_str().unwrap(),dir.to_str().unwrap(), agy.probe_model()], &[])
             .context("destination Pi could not exercise the requested Fabric build")?;
         let receipt: Value = serde_json::from_str(&proof)?;
+        agy.check_bridge(&receipt)?;
         ensure!(
             receipt["cwd"].as_str() == dir.to_str()
                 && receipt["workspace"].as_str() == cwd.to_str()

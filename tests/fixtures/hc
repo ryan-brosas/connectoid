@@ -28,8 +28,11 @@ case "$1" in
           "$CONNECTOID_BIN" cancel B
           id=A
         fi
-        if [ "$MODE" = switch ] && [ -f "$HOME/.local/state/connectoid/B.json" ]; then touch "$FIXTURE/busy"; fi
-        if [ "$MODE" = cancel ] || [ "$MODE" = switch ]; then activity=working; fi
+        if [ "$MODE" = switch ] || [ "$MODE" = agy-switch ]; then
+          if [ -f "$HOME/.local/state/connectoid/B.json" ]; then touch "$FIXTURE/busy"; fi
+          activity=working
+        fi
+        if [ "$MODE" = cancel ]; then activity=working; fi
         if [ "$MODE" = retry ] && [ -e "$FIXTURE/reconnected" ] && [ ! -e "$FIXTURE/was-busy" ]; then
           touch "$FIXTURE/was-busy"; activity=working
         fi
@@ -64,6 +67,7 @@ case "$1" in
         */project) if [ -f "$FIXTURE/probes" ]; then date +%s%N > "$FIXTURE/end"; fi ;;
       esac
     fi
+    if [ "$MODE" = agy-missing ] && [ "$2" = -c ]; then export PATH="$FIXTURE/bin"; fi
     case "${4:-}" in
       *'ln -T -- '*)
         wc -c < "$6" >> "$FIXTURE/uploaded" ;;
@@ -117,9 +121,18 @@ case "$1" in
     done
     shift
     test "$parent" = no
+    if [ "$address" = fixture/t3 ] && [ "${CONNECTOID_REQUIRE_AGY:-}" = 1 ]; then
+      test "$1" = env && test "$2" = AGY_ENGINE=acp || exit 89
+      export AGY_ENGINE=acp
+      shift 2
+    fi
     if [ "$1" = env ]; then
       test "$cwd" = "$SOURCE" || exit 87
-      if [ "$MODE" = switch ]; then
+      if [ "$MODE" = switch ] || [ "$MODE" = agy-switch ]; then
+        if [ "$MODE" = agy-switch ]; then
+          printf '%s\n' "$@" | grep -Fxq CONNECTOID_REQUIRE_AGY=1
+          printf '%s\n' "$@" | grep -Fxq CONNECTOID_AGY_MODEL=fixture-agy
+        fi
         timeout 12s "$@" > "$FIXTURE/submitted" 2>&1 </dev/null &
         # Do not return to Pi until the real Rust mover is waiting for idle.
         for _ in $(seq 1 100); do

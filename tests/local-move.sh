@@ -44,6 +44,44 @@ exec bun --no-env-file "$PI_TEST_CLI" "$@" >"$FIXTURE/probe.rpc" 2>"$FIXTURE/pro
 PI
 chmod 700 "$FIXTURE/bin/pi"
 export PATH="$FIXTURE/bin:$PATH"
+unset CONNECTOID_REQUIRE_AGY CONNECTOID_AGY_MODEL AGY_BIN
+if [[ $MODE == agy-missing ]]; then
+  for tool in sh head tr sha256sum cut; do ln -s "$(command -v "$tool")" "$FIXTURE/bin/$tool"; done
+fi
+if [[ $MODE == agy-* && $MODE != agy-missing ]]; then
+  if [[ $MODE != agy-switch ]]; then export CONNECTOID_REQUIRE_AGY=1 CONNECTOID_AGY_MODEL=fixture-agy; fi
+  if [[ $MODE == agy-any ]]; then unset CONNECTOID_AGY_MODEL; fi
+  cat > "$FIXTURE/bin/agy" <<'AGY'
+#!/bin/sh
+set -eu
+test "$HOME" = "$FIXTURE/vps"
+case "$*" in
+  'login --status')
+    touch "$FIXTURE/login"
+    if [ "$MODE" = agy-signed-out ]; then echo 'Signed out'; exit 0; fi
+    echo 'Signed in as fixture@example.invalid' ;;
+  'acp --stdio')
+    jq -es 'length==1 and .[0].method=="initialize" and .[0].params.protocolVersion==1' >/dev/null
+    touch "$FIXTURE/acp"
+    id=1; if [ "$MODE" = agy-broken ]; then id=2; fi
+    jq -nc --argjson id "$id" '{jsonrpc:"2.0",id:$id,result:{protocolVersion:1,agentInfo:{name:"Antigravity ACP Server"}}}' ;;
+  *) exit 84 ;;
+esac
+AGY
+  chmod 700 "$FIXTURE/bin/agy"
+  if [[ $MODE == agy-ok || $MODE == agy-other-model || $MODE == agy-any || $MODE == agy-fallback ]]; then
+    mkdir -p "$FIXTURE/vps/.pi/agent/extensions"
+    cat > "$FIXTURE/vps/.pi/agent/extensions/fixture.ts" <<'TS'
+export default function register(pi) {
+  if (process.env.AGY_ENGINE !== 'acp') throw Error('wrong probe engine');
+  const id = process.env.MODE === 'agy-other-model' ? 'other' : 'fixture-agy';
+  pi.registerProvider('antigravity', {api:'agy-bridge',apiKey:'fixture',baseUrl:'agy-bridge://antigravity',
+    models:[{id,name:id,reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:8192,maxTokens:2048}],
+    streamSimple:()=>{throw Error('no provider turn during readiness')}});
+}
+TS
+  fi
+fi
 git -C "$SOURCE" init -qb fixture
 if [[ $MODE == ok || $MODE == pair ]]; then
   git -C "$SOURCE" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm initial --allow-empty --no-gpg-sign
@@ -56,7 +94,12 @@ jq -nc --arg cwd "$SOURCE" '{type:"session",version:3,id:"A",cwd:$cwd,timestamp:
 printf '%s\n' '{"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":"A-only marker","timestamp":1}}' >> "$FIXTURE/A.jsonl"
 jq -nc --arg cwd "$SOURCE" '{type:"session",version:3,id:"B",cwd:$cwd,timestamp:"2026-01-01T00:00:00Z"}' > "$FIXTURE/B.jsonl"
 printf '%s\n' '{"type":"message","id":"a1","parentId":null,"message":{"role":"user","content":"B-only marker","timestamp":1}}' >> "$FIXTURE/B.jsonl"
-printf '%s' '{"type":"message","id":"a2","parentId":"a1","message":{"role":"user","timestamp":2,"content":"completed before ' > "$FIXTURE/partial"
+parent=a1
+if [[ $MODE == agy-ok || $MODE == agy-fallback ]]; then
+  printf '%s\n' '{"type":"model_change","id":"m2","parentId":"a1","provider":"antigravity","modelId":"fixture-agy","timestamp":2}' >> "$FIXTURE/B.jsonl"
+  parent=m2
+fi
+printf '{"type":"message","id":"a2","parentId":"%s","message":{"role":"user","timestamp":2,"content":"completed before ' "$parent" > "$FIXTURE/partial"
 CONNECTOID_BIN=$(realpath "${CONNECTOID_BIN:-target/debug/connectoid}")
 bin=$CONNECTOID_BIN
 # Never let the simulated remote use the source package for its own inspection.
@@ -124,6 +167,15 @@ check_previous
 test ! -e "$state"
 test ! -e "$FIXTURE/held"
 test ! -e "$FIXTURE/was-busy"
+test ! -e "$FIXTURE/login"
+test ! -e "$FIXTURE/acp"
+if [[ $MODE == agy-missing ]]; then
+  jq -ec '{agy,state} | select(.agy==false and .state=="disk_match")' "$FIXTURE/check"
+  bun tests/pair.mjs
+  test ! -e "$FIXTURE/closed" && test ! -e "$FIXTURE/launches" && test ! -e "$state" || exit 1
+  echo 'Both Pi entry points kept Antigravity local without the CLI'
+  exit 0
+fi
 case "$MODE" in
   disconnected) jq -e '.state=="disconnected" and .machine_id==null' "$FIXTURE/check" >/dev/null; exit 0 ;;
   pi-mismatch) jq -e '.state=="pi_mismatch"' "$FIXTURE/check" >/dev/null ;;
@@ -132,9 +184,9 @@ case "$MODE" in
   rebound) touch "$FIXTURE/rebound" ;;
   changed-build) build=wrong-build ;;
 esac
-if [[ $MODE == pair || $MODE == switch ]]; then
+if [[ $MODE == pair || $MODE == switch || $MODE == agy-switch ]]; then
   bun tests/pair.mjs
-  if [ "$MODE" = switch ]; then
+  if [[ $MODE == switch || $MODE == agy-switch ]]; then
     for _ in {1..100}; do
       if grep -q '^"cancelled"' "$FIXTURE/submitted"; then break; fi
       sleep 0.03
@@ -144,7 +196,7 @@ if [[ $MODE == pair || $MODE == switch ]]; then
     test ! -e "$FIXTURE/launches"
     test ! -e "$FIXTURE/updates"
     check_outcome cancelled
-    echo 'Pi reload cancelled the waiting Rust mover'
+    echo "$MODE cancelled the waiting Rust mover"
     exit 0
   fi
 else
@@ -152,7 +204,7 @@ else
   rc=0
   "$bin" move B "$SOURCE" "$FIXTURE/B.jsonl" fixture "$FIXTURE/vps/work" --confirm fake1 "$build" | tee "$FIXTURE/phase" || rc=$?
   case "$MODE" in
-    ok|retry|late) test "$rc" = 0 ;;
+    ok|retry|late|agy-ok|agy-any) test "$rc" = 0 ;;
     *)
       test "$rc" != 0
       phase=$("$bin" progress B | jq -r .)
@@ -162,7 +214,11 @@ else
         wrong) test "$phase" = refused ;;
         blocked|symlink|stale|replaced|full|interrupted|missing|failed-load|pi-mismatch|rebound) test -e "$FIXTURE/injected"; test "$phase" = refused ;;
         changed-build) test "$phase" = refused ;;
-        ambiguous) test "$phase" = recovery_needed; test -e "$FIXTURE/closed"; test "$(wc -l < "$FIXTURE/launches")" = 1 ;;
+        agy-signed-out|agy-broken|agy-no-bridge|agy-other-model)
+          test "$phase" = refused; test -f "$FIXTURE/login"
+          if [[ $MODE == agy-signed-out ]]; then test ! -e "$FIXTURE/acp"; else test -f "$FIXTURE/acp"; fi
+          if [[ $MODE == agy-no-bridge || $MODE == agy-other-model ]]; then test -f "$FIXTURE/probes"; fi ;;
+        ambiguous|agy-fallback) test "$phase" = recovery_needed; test -e "$FIXTURE/closed"; test "$(wc -l < "$FIXTURE/launches")" = 1 ;;
         failed-resume|wrong-cwd) test "$phase" = recovered; test -e "$FIXTURE/closed"; test "$(cat "$HOME/delivered")" = B; test "$(wc -l < "$FIXTURE/launches")" = 2 ;;
         *) exit 2 ;;
       esac
@@ -170,11 +226,15 @@ else
       case "$MODE" in
         wrong-cwd) jq -e '.last_completed=="transcript_verified" and .workspace_match==false and .resume=="refused" and .close_to_ready_ms==null' "$outcome" >/dev/null ;;
         failed-resume) jq -e '.workspace_match==null and .resume=="refused"' "$outcome" >/dev/null ;;
-        ambiguous) jq -e '.workspace_match==null and .resume=="unknown"' "$outcome" >/dev/null ;;
+        ambiguous|agy-fallback) jq -e '.workspace_match==null and .resume=="unknown"' "$outcome" >/dev/null ;;
         cancel|cancel-changed|wrong) jq -e '.resume==null and .transfers==[]' "$outcome" >/dev/null ;;
-        stale|missing|failed-load) jq -e '.last_completed=="files_verified" and .resume==null' "$outcome" >/dev/null ;;
+        agy-signed-out|agy-broken) jq -e '.transfers==[] and .resume==null' "$outcome" >/dev/null ;;
+        stale|missing|failed-load|agy-no-bridge|agy-other-model) jq -e '.last_completed=="files_verified" and .resume==null' "$outcome" >/dev/null ;;
       esac
-      if [[ $MODE != ambiguous && $MODE != failed-resume && $MODE != wrong-cwd ]]; then
+      if [[ $MODE == agy-fallback ]]; then
+        jq -e '.read and .id=="B" and .agyModel==null' "$(dirname "$(cat "$FIXTURE/cwd")")/started.json" >/dev/null
+      fi
+      if [[ $MODE != ambiguous && $MODE != agy-fallback && $MODE != failed-resume && $MODE != wrong-cwd ]]; then
         test ! -e "$FIXTURE/closed" && test ! -e "$FIXTURE/launches" || exit 1
       fi
       check_previous
@@ -217,6 +277,10 @@ else
   jq -e '.retries==0' "$outcome" >/dev/null
 fi
 test "$(cat "$FIXTURE/vps/delivered")" = B
+if [[ $MODE == agy-ok ]]; then
+  test -f "$FIXTURE/login"; test -f "$FIXTURE/acp"
+  jq -e '.agyModel=="fixture-agy"' "$(dirname "$(cat "$FIXTURE/cwd")")/started.json" >/dev/null
+fi
 check_previous
 installed=$base
 if [ "$MODE" = pair ]; then

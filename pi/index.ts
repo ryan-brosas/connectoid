@@ -25,18 +25,25 @@ async function move(ctx: ExtensionContext, machine: string, parent: string) {
   if (!file || current.binding !== "labelled" || current.profile || !root) {
     throw new Error("Move requires a saved, labelled, default-profile Pi and PI_FABRIC_ROOT.");
   }
-  const check = JSON.parse((await run(binary, ["check", machine])).stdout);
+  const model = ctx.model;
+  const selected = model?.provider === "antigravity" ? model.id : undefined;
+  const requireAgy = selected !== undefined || process.env.CONNECTOID_REQUIRE_AGY !== undefined;
+  const check = JSON.parse((await run(binary, ["check", machine], {
+    env: requireAgy ? { ...process.env, CONNECTOID_REQUIRE_AGY: "1" } : process.env,
+  })).stdout);
   if (check.state !== "disk_match" && check.state !== "update_needed") return check;
   if (!check.machine_id || !/^[a-f0-9]{64}$/.test(check.build)) throw new Error("Missing machine or Fabric identity");
   const action = check.state === "update_needed" ? "Install and verify" : "Verify (install if needed)";
-  const message = `Move ${id} (${pane}) from ${cwd} to a new directory under ${machine}:${parent}?\n${action} Fabric ${check.build} on ${machine} only. No Pi or dependency installs.\nThis copies Git history, Git-visible files and this conversation. The source closes after verification. Use only a trusted, credential-free project.`;
+  const providerCheck = requireAgy ? `\nVerify Antigravity${selected ? ` model ${selected}` : ""}, CLI sign-in and ACP startup. No model prompt.` : "";
+  const message = `Move ${id} (${pane}) from ${cwd} to a new directory under ${machine}:${parent}?\n${action} Fabric ${check.build} on ${machine} only. No Pi or dependency installs.${providerCheck}\nThis copies Git history, Git-visible files and this conversation. The source closes after verification. Use only a trusted, credential-free project.`;
   if (!await ctx.ui.confirm("Move this Pi session?", message)) return { state: "declined" };
   if (ctx.sessionManager.getSessionId() !== id || ctx.sessionManager.getSessionFile() !== file) throw new Error("Session changed");
+  if (ctx.model?.provider !== model?.provider || ctx.model?.id !== model?.id) throw new Error("Model changed. Confirm the move again.");
   // The mover must survive closing this Pi. A Core dispatch is not completion.
   const env = [`HC_TERMINAL_ID=${pane}`, `CONNECTOID_PI_PID=${process.pid}`, `PI_FABRIC_ROOT=${root}`];
-  for (const key of ["PI_CODING_AGENT_DIR", "CONNECTOID_REQUIRE_AGY"]) {
-    if (process.env[key]) env.push(`${key}=${process.env[key]}`);
-  }
+  if (process.env.PI_CODING_AGENT_DIR) env.push(`PI_CODING_AGENT_DIR=${process.env.PI_CODING_AGENT_DIR}`);
+  if (requireAgy) env.push("CONNECTOID_REQUIRE_AGY=1");
+  if (selected) env.push(`CONNECTOID_AGY_MODEL=${selected}`);
   const { stdout } = await run("hc", ["run", "--bg", "--json", "--no-parent", "--no-notify", "--rm", "--cwd", cwd,
     "--", "env", ...env, binary, "move", id, cwd, file, machine, parent, "--confirm", check.machine_id, check.build]);
   return { state: "submitted", mover: JSON.parse(stdout).address, id };
@@ -49,9 +56,13 @@ export default function connectoid(pi: ExtensionAPI) {
     if (outcome.state === "submitted") pending = outcome.id;
     return outcome;
   }
-  pi.on("session_shutdown", async () => {
-    // /new, /resume and /fork can reuse the PID and the old terminal labels.
+  async function cancelPending() {
     if (pending) await run(binary, ["cancel", pending]).catch(() => {}); // too late after close
+  }
+  pi.on("session_shutdown", cancelPending);
+  pi.on("model_select", async ({model, previousModel}) => {
+    if (model.provider === previousModel?.provider && model.id === previousModel.id) return;
+    if (model.provider === "antigravity" || previousModel?.provider === "antigravity") await cancelPending();
   });
   pi.registerCommand("connectoid", {
     description: "status | move MACHINE /workspace/parent | progress | cancel",

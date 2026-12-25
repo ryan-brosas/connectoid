@@ -1,10 +1,18 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { randomUUID } from "node:crypto";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type Reply = { ok: boolean; value?: { runtime: unknown; text: string } };
+
+function bridgeModel(ctx: ExtensionContext, probe: boolean) {
+  const wanted = process.env.CONNECTOID_PROBE_AGY;
+  if (probe && !wanted) return;
+  const models = probe ? ctx.modelRegistry.getAvailable() : [ctx.model];
+  return models.find(m => m?.provider === "antigravity" && m.api === "agy-bridge" &&
+    (!probe || wanted === "*" || m.id === wanted))?.id;
+}
 
 // Fabric's host program runs in this Pi under its normal policy, without a model turn.
 export default function receipt(pi: ExtensionAPI) {
@@ -30,9 +38,10 @@ export default function receipt(pi: ExtensionAPI) {
         });
       } finally { unlinkSync(path); }
       if (!result.ok || !result.value?.text.includes(nonce)) return;
+      const agyModel = bridgeModel(ctx, probe);
       const target = new URL(probe ? "./probe.json" : "./started.json", import.meta.url);
       writeFileSync(fileURLToPath(target), JSON.stringify({
-        id: s.getSessionId(), cwd: s.getCwd(), workspace, file: s.getSessionFile(),
+        id: s.getSessionId(), cwd: s.getCwd(), workspace, file: s.getSessionFile(), agyModel,
         pane: process.env.HC_TERMINAL_ID, toolPath, read: true, runtime: result.value.runtime,
       }), { flag: "wx", mode: 0o600 });
     } finally { if (probe) ctx.shutdown(); }

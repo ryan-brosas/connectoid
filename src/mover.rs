@@ -1,4 +1,5 @@
 use crate::{
+    antigravity::Antigravity,
     core::{Binding, Identity, hc_json, inspect, valid_address},
     environment::{self, State},
     fabric::Installation,
@@ -40,6 +41,7 @@ struct Copy {
 
 struct Move<'a> {
     session: Identity,
+    agy: Antigravity,
     pane: String,
     born: u64,
     pid: u64,
@@ -79,9 +81,11 @@ pub fn run(
             .context("missing foreground PID")?,
     };
     ensure!(pid > 0, "invalid source PID");
+    let agy = Antigravity::from_env()?;
     let _owner = q.claim()?;
     let mut job = Move {
         session,
+        agy,
         pane,
         born,
         pid,
@@ -187,18 +191,14 @@ impl Move<'_> {
             self.remote.verify_host()?;
             cmd.args(["--on", self.remote.id]);
         }
-        let result = cmd
-            .arg("--cwd")
+        cmd.arg("--cwd")
             .arg(cwd)
-            .args([
-                "--label",
-                &label,
-                "--label",
-                "reflex.kind=pi",
-                "--",
-                "pi",
-                "--session",
-            ])
+            .args(["--label", &label, "--label", "reflex.kind=pi", "--"]);
+        if !local && self.agy.required() {
+            cmd.args(["env", "AGY_ENGINE=acp"]);
+        }
+        let result = cmd
+            .args(["pi", "--session"])
             .arg(file)
             .arg("-e")
             .arg(copy.fabric.entry(local))
@@ -258,6 +258,7 @@ impl Move<'_> {
                         && r["pane"].as_str() == address.rsplit('/').next()
                         && self.matches_workspace(local, cwd, &r["cwd"])
                         && self.matches_workspace(local, cwd, &r["workspace"])
+                        && (local || self.agy.accepts_resume(&r))
                         && self
                             .copied
                             .as_ref()
@@ -284,10 +285,7 @@ impl Move<'_> {
     }
 
     fn stage_files(&mut self) -> Result<()> {
-        let inspection = environment::preflight(
-            self.remote.machine,
-            env::var_os("CONNECTOID_REQUIRE_AGY").is_some(),
-        )?;
+        let inspection = environment::preflight(self.remote.machine, self.agy.required())?;
         let report = inspection.report;
         ensure!(
             matches!(report.state, State::Ready | State::UpdateNeeded),
@@ -301,6 +299,7 @@ impl Move<'_> {
         let fabric = inspection
             .installation
             .context("missing Fabric installation")?;
+        self.agy.check_cli(&self.remote)?;
         let from = Path::new(&self.session.cwd);
         let project = workspace::git_toplevel(from)?;
         let temp = tempfile::tempdir()?;
@@ -341,7 +340,7 @@ impl Move<'_> {
         self.remote
             .check(&dir.join("receipt.ts"), &digest(RECEIPT))?;
         self.timing.last.set(Stage::FilesVerified);
-        fabric.prepare(&self.remote, &dir, &cwd, || {
+        fabric.prepare(&self.remote, &dir, &cwd, &self.agy, || {
             ensure!(self.queue.phase()? == Some(Phase::Copying), "cancelled");
             Ok(())
         })?;
