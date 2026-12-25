@@ -24,7 +24,11 @@ Compare `session.id`, `session.cwd`, `session.pane` and `machines`. Activity can
 
 ## Move boundary
 
-Set `PI_FABRIC_ROOT` to the absolute path of the local Fabric package before starting Pi. `target/release/connectoid check vps` compares the installed Pi version and the bootstrap and runtime hashes on disk. `CONNECTOID_REQUIRE_AGY=1` also requires an `agy` executable. No probe installs software. A match does not verify the loaded build, sign-in, selected skills, model access or an ACP reply.
+Set `PI_FABRIC_ROOT` to the absolute path of the local Omarchy Fabric package before starting Pi. `target/release/connectoid check vps` is read-only. `disk_match` means the selected files match, not that Pi loaded them. `update_needed` applies only to Fabric. `pi_mismatch`, a missing prerequisite or a disconnected machine blocks the move. `CONNECTOID_REQUIRE_AGY=1` requires an `agy` executable, not proof of an ACP response.
+
+One **Move** confirmation covers the displayed build on the selected Core machine. The mover rechecks the machine ID and build after queueing. It never installs Pi, dependencies or a different release. There is no standalone installer. The destination needs an existing Fabric installation, its dependencies, GNU tools and a writable package parent if an update is necessary.
+
+Rust hashes relative names and contents in `package.json`, `dist/` and `skillsets/`, excluding maps and declarations. For a mismatch it stages those files beside the installed package, reuses destination dependencies and checks the staged hash. A fresh, offline Pi starts in the private handoff directory, not the Git tree, so its own `.pi` files do not change the manifest. It must read a random marker in the mapped workspace through Fabric. Only a verified candidate can become `.connectoid-fabric-<digest>`. Pi selects it with `-e`. The normal installation and settings stay in place. A failed setup stops before closing B. There is no automatic fallback. Private staging directories can remain after failure.
 
 Only a saved, default-profile Pi running directly in a labelled Core terminal can move. `reflex.session` must be its ID or the exact transcript path. Shell-owned, kept and auto-removed source terminals are refused. Do not relabel a live terminal to bypass these checks.
 
@@ -32,7 +36,9 @@ Only a saved, default-profile Pi running directly in a labelled Core terminal ca
 
 `submitted` only means Core accepted the background command. Use `/connectoid progress` or `target/release/connectoid progress ID` on the source. `/connectoid cancel` works while queued or copying. The current copy step can finish before cancellation takes effect. The queue holds for up to an hour. A reload requests cancellation. A source close starts the non-cancellable phase.
 
-`destination_ready` requires a live Pi reporting readiness and a fresh startup receipt matching the session, file, cwd, pane and enabled Fabric tool. This is weaker than a successful model turn. `recovered` means Pi reopened the original file locally. For `close_unconfirmed` or `recovery_needed`, inspect both machines with `hc ls --json` and `hc get ADDRESS --json` before taking action. Do not launch another writer or resend the last prompt. Queue records live in `~/.local/state/connectoid/` on the source.
+`destination_ready` requires a live Core Pi and a new receipt for B’s session ID, file, mapped cwd and pane. Both the probe and the resumed Pi must show that `fabric_exec` belongs to the selected extension, that `prewalk.status` reports the expected entry and lazy runtime paths with matching loaded and disk hashes, and that Fabric returned a fresh file marker. The tree digest covers imported chunks on disk. Fabric reports loaded hashes for the entry and lazy module, not each chunk. A file read alone does not prove model access, project-specific extensions or a successful turn after disconnect.
+
+`recovered` means Pi reopened the original file locally. For `close_unconfirmed` or `recovery_needed`, inspect both machines with `hc ls --json` and `hc get ADDRESS --json` before taking action. Do not launch another writer or resend the last prompt. Queue records live in `~/.local/state/connectoid/` on the source.
 
 ## Behavior comparisons
 
@@ -44,7 +50,7 @@ The Linux reference is `../reflex` at `0c7840be52b292c2ff365eff6f610111cc900eab`
 | `Service.qml` and `Rail.js`: busy, disconnected or held state waits. A fresh turn during copying forces another copy. Dismissal cannot interrupt close. | `src/handoff.rs`, `src/queue.rs`, `src/mover.rs` | `handoff.rs`, `queue.rs`, `parity.mjs`, `local-move.sh retry`, `cancel`, `cancel-copy`, `switch`. No cached daemon rows: missing snapshots are unavailable. |
 | `scripts/reflex.sh sync`: conflicting edit or required file blocked by a directory. Reflex overwrites or returns zero with the file missing. Preserve both edits and reject an incomplete result instead. | `src/workspace.rs`, `src/transport.rs` | `two-homes.sh` reproduces both failures. `copy.rs` checks isolation and local history. `blocked` and `symlink` corrupt a successful extraction before verification. |
 | `scripts/reflex.sh session`: transfer B only, remap the header and finish a partial record once. | `src/transcript.rs`, `src/mover.rs` | `two-homes.sh`, `transcript.rs`, `receiver.mjs`. The mover publishes a verified final snapshot rather than appending twice. |
-| A listed host lacks a required program or has a different Fabric build. Keep the source open. | `src/environment.rs` | `readiness.rs`, `stale`. Pi-specific check, not a Reflex installer. |
+| A matching bootstrap can hide a changed chunk. Verify only the confirmed build and machine. A failing probe must keep B and the previous package usable. | `src/environment.rs`, `src/fabric.rs`, `src/transport.rs`, `pi/receipt.ts` | `readiness.rs`, `ok`, `pair`, `stale`, `interrupted`, `missing`, `failed-load`, `rebound`, `changed-build`, `pi-mismatch`, `disconnected`, `cancel-update`. This is a Pi-specific gate. |
 | `linux/bin/reflex-move`: refuse wrong identity or failed close. After close, start Pi with `--session` and no prompt. Recover on confirmed failure, never duplicate an uncertain writer. | `src/main.rs`, `src/mover.rs`, `pi/receipt.ts` | `wrong`, `replaced`, `refuse-close`, `failed-resume`, `ambiguous`, `late`, `handoff.rs`. `parity.mjs` compares the launch with `resumeBody` and `route.ts:resumeArgs`. |
 | Two conversations, one project, one uncommitted edit. A answers locally and only B reads the edit via Fabric. | `pi/index.ts`, `src/mover.rs` | `pair.mjs`, `receiver.mjs` check message histories and the actual tool result. `fixtures/hc` simulates the two machines and close. |
 
@@ -58,9 +64,9 @@ bun run check
 cargo fmt --check
 cargo clippy --locked --offline --all-targets -- -D warnings
 shellcheck -S warning tests/*.sh tests/fixtures/hc
-CARGO_TARGET_DIR=target/cargo cargo test --locked --offline
+cargo test --locked --offline
 CARGO_TARGET_DIR=target/cargo cargo build --release --locked --offline
-CARGO_TARGET_DIR=target/prism ~/.forge/bin/rforge test --locked --offline --no-store --no-llvm-fallback
+~/.forge/bin/rforge test --locked --offline --no-store --no-llvm-fallback
 CARGO_TARGET_DIR=target/prism ~/.forge/bin/rforge build --release --locked --offline --no-store --no-llvm-fallback
 for build in cargo prism; do
   export CONNECTOID_BIN="$PWD/target/$build/release/connectoid"
@@ -70,10 +76,18 @@ for build in cargo prism; do
   PI_FABRIC_ROOT="$PWD/../pi-fabric" "$CONNECTOID_BIN" check vps
 done
 bun run build --offline
+env -u CONNECTOID_BIN bun tests/pi-status.mjs
 export CONNECTOID_BIN="$PWD/target/release/connectoid"
+bun tests/parity.mjs
+PI_FABRIC_ROOT="$PWD/../pi-fabric" "$CONNECTOID_BIN" check vps
 bash tests/reference.sh
-for mode in ok pair switch retry late failed-resume ambiguous cancel cancel-copy wrong replaced stale blocked symlink refuse-close; do
-  timeout 40s bash tests/local-move.sh "$mode"
+for mode in ok pair switch retry late failed-resume ambiguous cancel cancel-copy wrong \
+  replaced stale blocked symlink refuse-close full interrupted missing failed-load \
+  pi-mismatch rebound changed-build disconnected cancel-update; do
+  timeout 70s bash tests/local-move.sh "$mode"
+done
+for pass in 0 1 2 3 4 5; do
+  for mode in ok pair; do CONNECTOID_TRACE=timing bash tests/local-move.sh "$mode"; done
 done
 ```
 
@@ -81,50 +95,43 @@ done
 
 `work/pi-handoff` started with the planning snapshot `77847fc`. Status landed at `7309a11`. The OC workspace and ZRO readiness lanes ran in separate worktrees. Their isolated verifiers lacked the offline package index. The same commands passed in the original worktrees with the host cache: `cargo test --locked --offline --test copy` (4) and `cargo test --locked --offline --test readiness` (8). The integrated commits are `e8619e4` and `4d462cc`. Rust integration followed at `09a0a6e`, the CLI driver at `9a7c07b`, Pi confirmation and process binding at `271e5ee`, and the Forge build script at `c986a5f`.
 
-On this Linux host, Rust/Cargo 1.100.1 and Forge 0.2.3 passed the same 21 tests against the same `Cargo.lock`. Both release binaries passed the Pi status, parity and pair checks. Use Forge locally for this toolchain. This is compatibility evidence, not a speed comparison. The default release passed all 15 scenarios. The reference mover passed, as did 5 rail and 29 daemon tests. TypeScript, rustfmt, Clippy and ShellCheck passed. Contour flagged branching in the Pi move handler and lacks Rust coverage. The read-only reviewer returned no verdict.
+At `d2ef06f`, Rust/Cargo 1.100.1 and Forge 0.2.3 passed the same 21 tests against the same `Cargo.lock`. Both release binaries passed the Pi status, parity and pair checks. Use Forge locally for this toolchain. This is compatibility evidence, not a speed comparison. The default release passed all 15 scenarios. The reference mover passed, as did 5 rail and 29 daemon tests. TypeScript, rustfmt, Clippy and ShellCheck passed. Contour flagged branching in the Pi move handler and lacks Rust coverage. The read-only reviewer returned no verdict.
 
-**Still open:** the connected VPS had a different `dist/extension.js` despite a matching bootstrap. No update or live move ran. The live gate needs an approved workspace, compatible environment and confirmation. Verify A's local reply, then disconnect Omarchy and check B's own history and a real Fabric read remotely. Repeat busy and cancelled moves. Profile-aware moves, automatic setup, remembered mappings, exact daemon hold expiry, timing and byte metrics, and the remaining session controls are not verified here.
+### Selected-destination checks
 
-For the exact changed paths, run `git diff --name-only 77847fc..HEAD` on this branch.
+At `d2ef06f`, Pi stopped before confirmation for a stale host. It treated a Pi version mismatch as an update too. `5c43535` separated Pi mismatch from Fabric drift. `ffa7690` added selected-build approval, staged verification and a second read on resume. The simulated Core now passes the actual `--session` and `-e` arguments through to Pi. Without `-e`, the configured copy also registered `fabric_exec` and the receiver rejected the conflict.
 
-### Changed paths
+**Final code, `9526c54`.** The independent reviewer of `ffa7690` noted that a machine alias could change between checking the ID and running `hc exec`. Core accepted the same read-only probe by ID. The final code uses that ID for `exec` and `run` as well as checking the alias. Simulated Core rejects a name in either position. No live `hc run --on` was attempted.
+
+Cargo 1.100.1 and Forge 0.2.3 each passed 24 Rust tests against the unchanged lockfile. The default release matched the separate Forge build byte for byte (SHA-256 `d9849fb81618776c469dfb14b3264b62c35a8836aae27c9fea8b9038a248d2ba`). All 24 scenarios passed on that executable. Both toolchains passed Pi status, six snapshot comparisons, queue and resume checks, the A/B test and the read-only `vps` check. The Linux mover, 5 rail tests, 29 daemon tests, two-home reproduction, TypeScript, rustfmt, Clippy and ShellCheck passed. Contour flagged branching in `pi/index.ts` and did not analyze Rust. The final ID change was reviewed and tested locally, not independently signed off.
+
+**Reload experiment.** With Pi 1.11.0 and a disposable copy of the Omarchy build, changing `dist/fabric-runtime-state.js` changed the disk digest from `6b7574d8` to `44e701fa`. `session.reload()` still reported `6b7574d8` loaded and `stale: true` even though a file read worked. A fresh process reported `44e701fa` for both and read the marker. No daemon restart was needed for this operation. This does not test daemon upgrades.
+
+**Timing at `ffa7690`.** Five warm runs after one discarded pair, default Forge release, local disposable homes and simulated Core. Median read-only check: 58 ms current (51–64), 57 ms stale (51–64). Median setup, from the last receipt-file check through the first post-probe workspace recheck: 1,900 ms current (1,837–2,358), 2,221 ms with update (2,197–2,471). Each current run installed zero copies. Each stale run installed one on the selected host. This measures setup, not network transfer or model latency. On the actual connected VPS, five warm alternating read-only checks took 2,272 ms median at `d2ef06f` and 2,745 ms at `ffa7690`. Both reported drift. The baseline had no successful update path.
+
+**Live gate.** The connected `vps` reports Pi 1.11.0, a different Fabric build and no `agy` on the checked PATH. No VPS installation, project transfer, model turn, close or disconnect has run. Get an approved disposable project and VPS parent, verify model access and confirm Move in B. Check A’s answer before disconnecting Omarchy, then B’s history and Fabric read. Repeat busy and cancelled. See the [acceptance checklist](planning/translation-plan.md#pr-4-move-b-and-recover-if-it-fails).
+
+### Changed paths since `d2ef06f`
+
+Run `git diff --name-only d2ef06f..HEAD` on `work/pi-handoff`.
 
 ```text
-.gitignore
-Cargo.lock
-Cargo.toml
-README.md
-bun.lock
 docs/handoff.md
 docs/planning/README.md
 docs/planning/translation-plan.md
-package.json
 pi/index.ts
 pi/receipt.ts
-src/core.rs
 src/environment.rs
-src/handoff.rs
+src/fabric.rs
 src/lib.rs
 src/main.rs
 src/mover.rs
-src/queue.rs
-src/transcript.rs
 src/transport.rs
-src/workspace.rs
-tests/copy.rs
 tests/fixtures/hc
 tests/handoff.rs
 tests/local-move.sh
 tests/pair.mjs
 tests/parity.mjs
-tests/pi-status.mjs
-tests/queue.rs
 tests/readiness.rs
 tests/receiver.mjs
-tests/reference.sh
-tests/status.rs
-tests/transcript.rs
-tests/transport.rs
-tests/two-homes.sh
-tsconfig.json
 ```
