@@ -8,9 +8,14 @@ case "$1" in
     if [ "$MODE" = rebound ] && [ -f "$FIXTURE/rebound" ]; then id=other; touch "$FIXTURE/injected"; fi
     printf '{"machines":[{"name":"fixture","id":"%s","state":"%s"},{"name":"second","id":"fake2","state":"connected"}]}\n' "$id" "$state" ;;
   ls)
-    if [ "$MODE" = cancel ]; then "$CONNECTOID_BIN" cancel B; fi
-    if [ "$MODE" = retry ] && [ ! -f "$FIXTURE/held" ]; then
-      touch "$FIXTURE/held"; printf '{"machines":[],"terminals":[]}\n'; exit
+    queue="$HOME/.local/state/connectoid/B.json"
+    if [ "$MODE" = cancel ] && [ -f "$queue" ]; then "$CONNECTOID_BIN" cancel B; fi
+    if [ "$MODE" = retry ] && [ -f "$queue" ]; then
+      if [ ! -e "$FIXTURE/held" ]; then
+        test "$(jq -r . "$queue")" = queued
+        touch "$FIXTURE/held"; printf '{"machines":[],"terminals":[]}\n'; exit
+      fi
+      touch "$FIXTURE/reconnected"
     fi
     printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"}],"machines":[{"name":"fixture","state":"connected"}]}\n' ;;
   get)
@@ -19,14 +24,30 @@ case "$1" in
       t2)
         test ! -e "$FIXTURE/closed" || state=finished; cwd=$SOURCE
         if [ "$MODE" = wrong ]; then id=A; fi
+        if [ "$MODE" = cancel-changed ] && [ -f "$HOME/.local/state/connectoid/B.json" ]; then
+          "$CONNECTOID_BIN" cancel B
+          id=A
+        fi
         if [ "$MODE" = switch ] && [ -f "$HOME/.local/state/connectoid/B.json" ]; then touch "$FIXTURE/busy"; fi
         if [ "$MODE" = cancel ] || [ "$MODE" = switch ]; then activity=working; fi
-        if [ "$MODE" = retry ] && [ -e "$FIXTURE/held" ] && [ ! -e "$FIXTURE/was-busy" ]; then
+        if [ "$MODE" = retry ] && [ -e "$FIXTURE/reconnected" ] && [ ! -e "$FIXTURE/was-busy" ]; then
           touch "$FIXTURE/was-busy"; activity=working
         fi
-        if [ -f "$FIXTURE/another-turn" ]; then turn=5; fi
+        if [ -f "$FIXTURE/another-turn" ]; then
+          turn=5
+          if [ ! -e "$FIXTURE/turn-completed" ]; then
+            printf 'completed edit\n' >> "$SOURCE/edit"; touch "$FIXTURE/turn-completed"
+          fi
+        fi
         if [ "$MODE" = replaced ] && [ -f "$FIXTURE/injected" ]; then pid=$((pid+1)); fi ;;
-      fixture/t3) cwd=$(cat "$FIXTURE/cwd"); if [ "$MODE" = failed-resume ]; then state=finished; fi ;;
+      fixture/t3)
+        cwd=$(cat "$FIXTURE/cwd")
+        if [ "$MODE" = failed-resume ]; then state=finished; fi
+        if [ "$MODE" = wrong-cwd ]; then
+          if [ -e "$FIXTURE/wrong-cwd" ]; then state=finished; fi
+          cwd="$FIXTURE/bad/private-marker"; touch "$FIXTURE/wrong-cwd"
+          echo 'provider failure: fake-secret-123' >&2
+        fi ;;
       t4) cwd=$SOURCE ;;
       *) exit 91 ;;
     esac
@@ -44,6 +65,8 @@ case "$1" in
       esac
     fi
     case "${4:-}" in
+      *'ln -T -- '*)
+        wc -c < "$6" >> "$FIXTURE/uploaded" ;;
       *'tar --no-same-owner'*)
         case "$MODE" in
           cancel-copy) "$CONNECTOID_BIN" cancel B ;;
@@ -119,7 +142,7 @@ case "$1" in
     printf '%s' "$cwd" > "$FIXTURE/cwd"
     if [ "$MODE" = ambiguous ]; then exit 83; fi
     if [ "$address" = fixture/t3 ]; then
-      if [ "$MODE" = failed-resume ]; then printf '{"address":"fixture/t3"}\n'; exit; fi
+      if [ "$MODE" = failed-resume ] || [ "$MODE" = wrong-cwd ]; then printf '{"address":"fixture/t3"}\n'; exit; fi
       export HOME="$FIXTURE/vps" HC_TERMINAL_ID=t3 PI_CODING_AGENT_DIR="$FIXTURE/vps/.pi/agent"
     else
       export HC_TERMINAL_ID=t4

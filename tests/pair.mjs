@@ -60,11 +60,22 @@ try {
   }
   fixture.setResponses([context=>{
     assert.match(JSON.stringify(context.messages),/A-only marker/);
-    assert.doesNotMatch(JSON.stringify(context.messages),/B-only marker|Read edit in/);
+    const history = JSON.stringify(context.messages);
+    assert.match(history,/Local A question/);
+    const crossed = history.match(/B-only marker|Read edit in/g) ?? [];
+    assert.equal(crossed.length,0);
+    if (process.env.MODE === 'pair') {
+      const misdirected = crossed.length + Number(readFileSync(join(FIXTURE,'crossed-b'),'utf8'));
+      assert.equal(misdirected,0);
+      console.log(`Misdirected prompts: ${misdirected}`);
+    }
     return fauxAssistantMessage('A answers locally');
   }]);
   await a.setModel(model);
   await a.prompt('Local A question');
   assert.equal(a.messages.at(-1).content[0].text,'A answers locally');
-  if (process.env.MODE === 'pair') console.log('A answered locally after B received the Fabric read. Both providers scripted.');
+  if (process.env.MODE === 'pair') {
+    assert.doesNotMatch(readFileSync(join(FIXTURE,'B.jsonl'),'utf8'), /Local A question/);
+    console.log('A answered locally after B received the Fabric read. Both providers scripted.');
+  }
 } finally { await a.dispose(); await b.dispose(); }

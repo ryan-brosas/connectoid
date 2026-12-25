@@ -157,7 +157,12 @@ impl Installation {
             ensure!(ok.success(), "could not archive Fabric runtime");
             let archive = dir.join("fabric.tar.gz");
             let bytes = fs::read(file.path())?;
-            host.upload(&archive, bytes.as_slice(), &digest(&bytes))?;
+            host.upload(
+                crate::metrics::Payload::Fabric,
+                &archive,
+                bytes.as_slice(),
+                &digest(&bytes),
+            )?;
             active()?;
             let path = host.exec(
                 r#"umask 077

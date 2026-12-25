@@ -37,6 +37,15 @@ impl Queue {
     fn file(&self, ext: &str) -> PathBuf {
         self.dir.join(format!("{}.{ext}", self.key))
     }
+    pub(crate) fn record(&self, outcome: &crate::metrics::Outcome<'_>) -> Result<()> {
+        let mut tmp = tempfile::Builder::new()
+            .prefix("outcome.")
+            .tempfile_in(&self.dir)?;
+        serde_json::to_writer(&mut tmp, outcome)?;
+        let dest = tmp.path().with_added_extension("json");
+        tmp.persist_noclobber(dest)?;
+        Ok(())
+    }
     pub fn phase(&self) -> Result<Option<Phase>> {
         match fs::read(self.file("json")) {
             Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),

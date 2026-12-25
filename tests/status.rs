@@ -31,6 +31,24 @@ fn two_sessions_same_folder_use_id_and_pane_not_cwd() {
 }
 
 #[test]
+fn stale_get_does_not_revive_a_pane_after_disconnect() {
+    let t = json!({"address":"t2","state":"live","cwd":"/app","labels":{"reflex.session":"B"},"status":{"app":"pi","state":"idle"}});
+    let live = json!({"terminals":[t.clone()],"machines":[]});
+    let empty = json!({"terminals":[],"machines":[]});
+    assert!(inspect(current(), Some(&live), Some(&t)).idle);
+    for snapshot in [None, Some(&empty)] {
+        let held = inspect(current(), snapshot, Some(&t));
+        assert_eq!(held.binding, Binding::Unavailable);
+        assert_eq!(held.activity, "unknown");
+        assert!(!held.idle);
+    }
+    assert_eq!(
+        inspect(current(), Some(&live), Some(&t)).binding,
+        Binding::Labelled
+    );
+}
+
+#[test]
 fn no_core_or_missing_snapshot_is_not_a_ready_pane() {
     let result = inspect(current(), None, None);
     assert_eq!(result.binding, Binding::Unavailable);

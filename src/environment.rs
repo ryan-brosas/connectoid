@@ -188,6 +188,7 @@ pub fn preflight(machine: &str, antigravity: bool) -> Result<Inspection> {
     let installation = if matches!(report.state, State::Ready | State::UpdateNeeded) {
         let remote = crate::transport::Remote {
             machine,
+            transfers: Default::default(),
             id: report
                 .machine_id
                 .as_deref()

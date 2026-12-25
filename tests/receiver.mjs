@@ -35,10 +35,14 @@ fixture.setResponses([
     assert.match(history,/B-only marker/);
     if (sourceCheck) assert.doesNotMatch(history,/completed before close/);
     else assert.match(history,/completed before close/);
-    assert.doesNotMatch(history,/A-only marker|Local A question/);
+    assert.match(history,/Read edit in the resumed workspace/);
+    const crossed = history.match(/A-only marker|Local A question/g) ?? [];
+    assert.equal(crossed.length,0);
+    if (process.env.MODE === 'pair') writeFileSync(join(process.env.FIXTURE,'crossed-b'),String(crossed.length));
     const result = context.messages.at(-1);
     assert.equal(result.role, 'toolResult');
     assert.match(result.content[0].text, /uncommitted-B/);
+    if (process.env.MODE === 'retry') assert.match(result.content[0].text,/completed edit/);
     delivered = true;
     return fauxAssistantMessage('read the workspace');
   },
@@ -54,5 +58,6 @@ try {
  await session.setModel(model);
  await session.prompt('Read edit in the resumed workspace.');
  assert(delivered, 'Fabric read did not reach the waiting consumer');
+ assert.equal(session.messages.at(-1).content[0].text,'read the workspace');
  writeFileSync(join(process.env.HOME,'delivered'),'B');
 } finally { await session.dispose(); }

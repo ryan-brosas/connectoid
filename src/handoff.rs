@@ -9,7 +9,8 @@ pub enum Source {
     Changed,
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Launch {
     Verified,
     Refused,

@@ -3,6 +3,7 @@ use crate::{
     environment::{self, State},
     fabric::Installation,
     handoff::{self, Driver, Launch, Phase, Source},
+    metrics::{Payload, Stage, Timing},
     queue::Queue,
     transcript,
     transport::{Remote, clean_path, digest},
@@ -48,6 +49,7 @@ struct Move<'a> {
     remote: Remote<'a>,
     build: &'a str,
     queue: Queue,
+    timing: Timing,
     copied: Option<Copy>,
     started: RefCell<Option<String>>,
 }
@@ -89,9 +91,11 @@ pub fn run(
         remote: Remote {
             machine,
             id: machine_id,
+            transfers: Default::default(),
         },
         build,
         queue: q,
+        timing: Timing::default(),
         copied: None,
         started: RefCell::default(),
     };
@@ -115,8 +119,20 @@ pub fn run(
             sleep(TICK);
         }
     })();
+    let proposed = result.as_ref().copied().unwrap_or(Phase::Refused);
+    let recorded = job.queue.enter(proposed);
+    let result = if matches!(recorded, Ok(false)) {
+        Ok(Phase::Cancelled)
+    } else {
+        result
+    };
     let phase = result.as_ref().copied().unwrap_or(Phase::Refused);
-    job.queue.enter(phase)?;
+    let transfers = job.remote.transfers.borrow();
+    let outcome = job.timing.finish(since, phase, &transfers);
+    if job.queue.record(&outcome).is_err() {
+        eprintln!("Could not save local move metrics");
+    }
+    recorded?;
     result
 }
 
@@ -215,6 +231,9 @@ impl Move<'_> {
                 && t["labels"]["reflex.session"] == self.session.id
             {
                 if t["state"] == "finished" {
+                    if !local {
+                        self.timing.resume.set(Some(Launch::Refused));
+                    }
                     return Launch::Refused;
                 }
                 if t["state"] == "live"
@@ -224,7 +243,7 @@ impl Move<'_> {
                         t["status"]["state"].as_str(),
                         Some("idle" | "done" | "finished")
                     )
-                    && t["foreground"]["cwd"].as_str() == cwd.to_str()
+                    && self.matches_workspace(local, cwd, &t["foreground"]["cwd"])
                 {
                     let raw = if local {
                         fs::read_to_string(&receipt).ok()
@@ -235,15 +254,19 @@ impl Move<'_> {
                     };
                     if let Some(r) = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
                         && r["id"] == self.session.id
-                        && r["cwd"].as_str() == cwd.to_str()
-                        && r["workspace"].as_str() == cwd.to_str()
                         && r["file"].as_str() == file.to_str()
                         && r["pane"].as_str() == address.rsplit('/').next()
+                        && self.matches_workspace(local, cwd, &r["cwd"])
+                        && self.matches_workspace(local, cwd, &r["workspace"])
                         && self
                             .copied
                             .as_ref()
                             .is_some_and(|c| c.fabric.accepts(&r, local))
                     {
+                        if !local {
+                            self.timing.workspace_match.set(Some(true));
+                            self.timing.resume.set(Some(Launch::Verified));
+                        }
                         return Launch::Verified;
                     }
                 }
@@ -252,16 +275,15 @@ impl Move<'_> {
         }
         Launch::Unknown
     }
-}
+    fn matches_workspace(&self, local: bool, expected: &Path, observed: &Value) -> bool {
+        let matches = observed.as_str() == expected.to_str();
+        if !local && !matches && observed.is_string() {
+            self.timing.workspace_match.set(Some(false));
+        }
+        matches
+    }
 
-impl Driver for Move<'_> {
-    fn enter(&self, phase: Phase) -> Result<bool> {
-        self.queue.enter(phase)
-    }
-    fn source(&self) -> Source {
-        self.read_source().unwrap_or(Source::Disconnected)
-    }
-    fn stage(&mut self) -> Result<()> {
+    fn stage_files(&mut self) -> Result<()> {
         let inspection = environment::preflight(
             self.remote.machine,
             env::var_os("CONNECTOID_REQUIRE_AGY").is_some(),
@@ -299,10 +321,18 @@ impl Driver for Move<'_> {
         ensure!(self.queue.phase()? == Some(Phase::Copying), "cancelled");
         let manifest = self.remote.project(&staged.root, &root, &staged.manifest)?;
         ensure!(self.queue.phase()? == Some(Phase::Copying), "cancelled");
-        self.remote
-            .upload(&dir.join("receipt.ts"), RECEIPT, &digest(RECEIPT))?;
-        self.remote
-            .upload(&dir.join("initial.part"), &first[..], &digest(&first))?;
+        self.remote.upload(
+            Payload::Receipt,
+            &dir.join("receipt.ts"),
+            RECEIPT,
+            &digest(RECEIPT),
+        )?;
+        self.remote.upload(
+            Payload::InitialTranscript,
+            &dir.join("initial.part"),
+            &first[..],
+            &digest(&first),
+        )?;
         ensure!(
             workspace::build_manifest(&project)? == staged.manifest,
             "source changed during copy"
@@ -310,6 +340,7 @@ impl Driver for Move<'_> {
         self.remote.recheck(&root, &manifest, &cwd)?;
         self.remote
             .check(&dir.join("receipt.ts"), &digest(RECEIPT))?;
+        self.timing.last.set(Stage::FilesVerified);
         fabric.prepare(&self.remote, &dir, &cwd, || {
             ensure!(self.queue.phase()? == Some(Phase::Copying), "cancelled");
             Ok(())
@@ -328,9 +359,27 @@ impl Driver for Move<'_> {
             cwd,
             first,
         });
+        self.timing.last.set(Stage::SetupVerified);
         Ok(())
     }
+}
+
+impl Driver for Move<'_> {
+    fn enter(&self, phase: Phase) -> Result<bool> {
+        self.queue.enter(phase)
+    }
+    fn source(&self) -> Source {
+        self.read_source().unwrap_or(Source::Disconnected)
+    }
+    fn stage(&mut self) -> Result<()> {
+        let start = Instant::now();
+        self.timing.attempts += 1;
+        let result = self.stage_files();
+        self.timing.staging += start.elapsed();
+        result
+    }
     fn close_and_confirm(&self) -> Result<()> {
+        self.timing.closing.set(Some(Instant::now()));
         ensure!(
             self.read_source()? == Source::Ready,
             "source changed before close"
@@ -344,6 +393,8 @@ impl Driver for Move<'_> {
             let t = hc_json(&["get", &self.pane])?;
             if t["address"] == self.pane && t["state"] == "finished" && t["created_ms"] == self.born
             {
+                self.timing.closed.set(Some(Instant::now()));
+                self.timing.last.set(Stage::SourceClosed);
                 return Ok(());
             }
             sleep(TICK);
@@ -360,16 +411,23 @@ impl Driver for Move<'_> {
             true,
         )?;
         ensure!(data.starts_with(&c.first), "session changed before resume");
-        self.remote
-            .upload(&c.transcript, &data[..], &digest(&data))?;
+        self.remote.upload(
+            Payload::FinalTranscript,
+            &c.transcript,
+            &data[..],
+            &digest(&data),
+        )?;
         self.remote
             .recheck(&c.dir.join("project"), &c.manifest, &c.cwd)?;
         self.remote
             .check(&c.dir.join("receipt.ts"), &digest(RECEIPT))?;
         c.fabric.verify(&self.remote)?;
-        self.remote.check(&c.transcript, &digest(&data))
+        self.remote.check(&c.transcript, &digest(&data))?;
+        self.timing.last.set(Stage::TranscriptVerified);
+        Ok(())
     }
     fn start(&self) -> Launch {
+        self.timing.resume.set(Some(Launch::Unknown));
         let Some(c) = &self.copied else {
             return Launch::Refused;
         };

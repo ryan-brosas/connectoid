@@ -85,6 +85,26 @@ export default function stale(pi) {
 }
 TS
 fi
+state="$HOME/.local/state/connectoid"
+check_outcome() {
+  local files=("$state"/outcome.*.json)
+  test "${#files[@]}" = 1
+  outcome=${files[0]}
+  test "$(stat -c %a "$outcome")" = 600
+  jq -e --arg expected "$1" '
+    (keys == ["close_to_ready_ms","elapsed_ms","last_completed","model_override","outcome","queue_ms","resume","retries","staging_ms","transfers","workspace_match"]) and
+    .outcome==$expected and .model_override==null and
+    .elapsed_ms >= (.queue_ms + .staging_ms + (.close_to_ready_ms // 0)) and
+    all(.transfers[]; keys==["bytes","elapsed_ms","kind","verified"] and .bytes>0 and .elapsed_ms>=0 and .verified)
+  ' "$outcome" >/dev/null
+  if grep -Eq 'fake-secret|private-marker|fixture|marker|uncommitted|/|B.jsonl|fake1' "$outcome"; then exit 1; fi
+  if [ -f "$FIXTURE/uploaded" ]; then
+    diff -u "$FIXTURE/uploaded" <(jq -r '.transfers[].bytes' "$outcome")
+  else
+    jq -e '.transfers==[]' "$outcome" >/dev/null
+  fi
+  if [ "${CONNECTOID_TRACE:-}" = metrics ]; then jq -c . "$outcome"; fi
+}
 "$bin" status B "$SOURCE" > "$FIXTURE/status"
 start=$(date +%s%N)
 "$bin" check fixture > "$FIXTURE/check"
@@ -93,6 +113,9 @@ build=$(jq -er '.build' "$FIXTURE/check")
 test ! -e "$FIXTURE/updates"
 test ! -e "$FIXTURE/probes"
 check_previous
+test ! -e "$state"
+test ! -e "$FIXTURE/held"
+test ! -e "$FIXTURE/was-busy"
 case "$MODE" in
   disconnected) jq -e '.state=="disconnected" and .machine_id==null' "$FIXTURE/check" >/dev/null; exit 0 ;;
   pi-mismatch) jq -e '.state=="pi_mismatch"' "$FIXTURE/check" >/dev/null ;;
@@ -112,29 +135,38 @@ if [[ $MODE == pair || $MODE == switch ]]; then
     test ! -e "$FIXTURE/closed"
     test ! -e "$FIXTURE/launches"
     test ! -e "$FIXTURE/updates"
+    check_outcome cancelled
     echo 'Pi reload cancelled the waiting Rust mover'
     exit 0
   fi
 else
   cat "$FIXTURE/partial" >> "$FIXTURE/B.jsonl"
   rc=0
-  "$bin" move B "$SOURCE" "$FIXTURE/B.jsonl" fixture "$FIXTURE/vps/work" --confirm fake1 "$build" || rc=$?
+  "$bin" move B "$SOURCE" "$FIXTURE/B.jsonl" fixture "$FIXTURE/vps/work" --confirm fake1 "$build" | tee "$FIXTURE/phase" || rc=$?
   case "$MODE" in
     ok|retry|late) test "$rc" = 0 ;;
     *)
       test "$rc" != 0
       phase=$("$bin" progress B | jq -r .)
       case "$MODE" in
-        cancel|cancel-copy|cancel-update) test "$phase" = cancelled ;;
+        cancel|cancel-copy|cancel-update|cancel-changed) test "$phase" = cancelled; jq -e '.=="cancelled"' "$FIXTURE/phase" >/dev/null ;;
         refuse-close) test "$phase" = close_unconfirmed ;;
         wrong) test "$phase" = refused ;;
         blocked|symlink|stale|replaced|full|interrupted|missing|failed-load|pi-mismatch|rebound) test -e "$FIXTURE/injected"; test "$phase" = refused ;;
         changed-build) test "$phase" = refused ;;
         ambiguous) test "$phase" = recovery_needed; test -e "$FIXTURE/closed"; test "$(wc -l < "$FIXTURE/launches")" = 1 ;;
-        failed-resume) test "$phase" = recovered; test -e "$FIXTURE/closed"; test "$(cat "$HOME/delivered")" = B; test "$(wc -l < "$FIXTURE/launches")" = 2 ;;
+        failed-resume|wrong-cwd) test "$phase" = recovered; test -e "$FIXTURE/closed"; test "$(cat "$HOME/delivered")" = B; test "$(wc -l < "$FIXTURE/launches")" = 2 ;;
         *) exit 2 ;;
       esac
-      if [[ $MODE != ambiguous && $MODE != failed-resume ]]; then
+      check_outcome "$phase"
+      case "$MODE" in
+        wrong-cwd) jq -e '.last_completed=="transcript_verified" and .workspace_match==false and .resume=="refused" and .close_to_ready_ms==null' "$outcome" >/dev/null ;;
+        failed-resume) jq -e '.workspace_match==null and .resume=="refused"' "$outcome" >/dev/null ;;
+        ambiguous) jq -e '.workspace_match==null and .resume=="unknown"' "$outcome" >/dev/null ;;
+        cancel|cancel-changed|wrong) jq -e '.resume==null and .transfers==[]' "$outcome" >/dev/null ;;
+        stale|missing|failed-load) jq -e '.last_completed=="files_verified" and .resume==null' "$outcome" >/dev/null ;;
+      esac
+      if [[ $MODE != ambiguous && $MODE != failed-resume && $MODE != wrong-cwd ]]; then
         test ! -e "$FIXTURE/closed" && test ! -e "$FIXTURE/launches" || exit 1
       fi
       check_previous
@@ -169,6 +201,13 @@ else
   esac
 fi
 test "$("$bin" progress B)" = '"destination_ready"'
+check_outcome destination_ready
+jq -e '.last_completed=="resumed" and .workspace_match and .resume=="verified" and .close_to_ready_ms>0 and .staging_ms>0 and .transfers[-1].kind=="final_transcript"' "$outcome" >/dev/null
+if [ "$MODE" = retry ]; then
+  jq -e '.retries==1 and .queue_ms>=900 and ([.transfers[]|select(.kind=="project")]|length)==2 and ([.transfers[]|select(.kind=="initial_transcript")]|length)==2' "$outcome" >/dev/null
+else
+  jq -e '.retries==0' "$outcome" >/dev/null
+fi
 test "$(cat "$FIXTURE/vps/delivered")" = B
 check_previous
 installed=$base
@@ -192,9 +231,15 @@ fi
 test "$(cat "$FIXTURE/vps/work/edit")" = 'existing VPS edit'
 grep -q 'A-only marker' "$FIXTURE/A.jsonl"
 ! grep -q 'B-only marker' "$FIXTURE/A.jsonl"
-test "$(wc -l < "$FIXTURE/launches")" = 1
+launches=$(wc -l < "$FIXTURE/launches")
+test "$launches" = 1
+if [ "$MODE" = pair ]; then printf 'Duplicate launches: %d\n' "$((launches - 1))"; fi
 test "$(find "$FIXTURE/vps" -name 'move_B.jsonl' | wc -l)" = 1
-if [ "$MODE" = retry ]; then test "$(find "$FIXTURE/vps" -name project -type d | wc -l)" = 2; fi
+if [ "$MODE" = retry ]; then
+  test -f "$FIXTURE/held" && test -f "$FIXTURE/was-busy" && test -f "$FIXTURE/turn-completed" || exit 1
+  test "$(find "$FIXTURE/vps" -name project -type d | wc -l)" = 2
+  test "$(grep -l 'completed edit' "$FIXTURE"/vps/work/connectoid.*/project/edit | wc -l)" = 1
+fi
 test -z "$(find "$FIXTURE/vps" -name 'A.jsonl')"
 cmp "$SOURCE/edit" "$(cat "$FIXTURE/cwd")/edit"
 echo 'B resumed in receiving Pi; Fabric delivered the edit; A and existing VPS edit preserved (simulated Core).'

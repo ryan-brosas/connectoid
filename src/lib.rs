@@ -2,6 +2,7 @@ pub mod core;
 pub mod environment;
 mod fabric;
 pub mod handoff;
+mod metrics;
 pub mod mover;
 pub mod queue;
 pub mod transcript;

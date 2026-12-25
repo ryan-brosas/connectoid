@@ -1,5 +1,7 @@
+use crate::metrics::{Payload, Transfer};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
+use std::{cell::RefCell, time::Instant};
 use std::{
     collections::BTreeMap,
     fs,
@@ -26,6 +28,7 @@ pub fn clean_path(path: &Path) -> bool {
 pub struct Remote<'a> {
     pub machine: &'a str,
     pub id: &'a str,
+    pub(crate) transfers: RefCell<Vec<Transfer>>,
 }
 impl Remote<'_> {
     pub(crate) fn verify_host(&self) -> Result<()> {
@@ -83,7 +86,32 @@ impl Remote<'_> {
     }
 
     /// Keep Core input below its per-call limit. Publish only after checking the complete file.
-    pub fn upload(&self, dest: &Path, mut reader: impl Read, expected: &str) -> Result<()> {
+    pub(crate) fn upload(
+        &self,
+        kind: Payload,
+        dest: &Path,
+        reader: impl Read,
+        expected: &str,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let mut bytes = 0;
+        let result = self.send(dest, reader, expected, &mut bytes);
+        self.transfers.borrow_mut().push(Transfer {
+            kind,
+            bytes,
+            elapsed_ms: start.elapsed().as_millis(),
+            verified: result.is_ok(),
+        });
+        result
+    }
+
+    fn send(
+        &self,
+        dest: &Path,
+        mut reader: impl Read,
+        expected: &str,
+        bytes: &mut u64,
+    ) -> Result<()> {
         ensure!(clean_path(dest), "invalid remote file");
         let path = dest.to_str().unwrap();
         let tmp = self.exec(r#"umask 077; dir=$(dirname -- "$1"); test "$(realpath -m -- "$dir")" = "$dir"; mkdir -p -- "$dir"; mktemp "$dir/.copy.XXXXXXXXXX""#, &[path], &[])?;
@@ -101,6 +129,7 @@ impl Remote<'_> {
                 break;
             }
             self.exec(r#"cat >> "$1""#, &[&tmp], &buf[..count])?;
+            *bytes += count as u64;
         }
         self.exec(r#"actual=$(sha256sum < "$1"); test "${actual%% *}" = "$3"; test ! -e "$2"; test ! -L "$2"; ln -T -- "$1" "$2"; rm -- "$1""#, &[&tmp,path,expected], &[])?;
         self.check(dest, expected)
@@ -129,7 +158,12 @@ impl Remote<'_> {
         let mut hasher = Sha256::new();
         std::io::copy(&mut archive.reopen()?, &mut hasher)?;
         let tar = dest.with_extension("tar");
-        self.upload(&tar, archive.reopen()?, &format!("{:x}", hasher.finalize()))?;
+        self.upload(
+            Payload::Project,
+            &tar,
+            archive.reopen()?,
+            &format!("{:x}", hasher.finalize()),
+        )?;
         let mut sums = String::new();
         for (rel, hash) in files {
             ensure!(
@@ -147,7 +181,12 @@ impl Remote<'_> {
         }
         ensure!(!sums.is_empty(), "empty workspace manifest");
         let manifest = dest.with_extension("sha256");
-        self.upload(&manifest, sums.as_bytes(), &digest(sums.as_bytes()))?;
+        self.upload(
+            Payload::Manifest,
+            &manifest,
+            sums.as_bytes(),
+            &digest(sums.as_bytes()),
+        )?;
         self.exec(r#"umask 077; mkdir -- "$1"; cd "$1"; tar --no-same-owner -xf "$2"; rm -- "$2"; sha256sum --strict --status -c "$3""#, &[dest.to_str().unwrap(),tar.to_str().unwrap(),manifest.to_str().unwrap()], &[])?;
         Ok(digest(sums.as_bytes()))
     }
