@@ -1,0 +1,20 @@
+name: Feature request
+description: Describe a Connectoid workflow or Pi handoff capability the project should support.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Give a concrete example and explain where you get stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What have you tried?
