@@ -4,7 +4,7 @@
 
 ## Resume here
 
-**Planning only.** Start with the [Rust translation plan](translation-plan.md). The owner wants to translate Linux Reflex first and [dogfood the selected-session move](grilling.md#translation-first) before adding features. Implementation has not been approved.
+**Implementation started.** See the [handoff checks](../handoff.md) and [Rust translation plan](translation-plan.md). The owner approved the translation and wants to [dogfood the selected-session move](grilling.md#translation-first) before expanding the controls.
 
 The [reference checks](reflex-notes.md#reference-checks-to-rerun) passed, but the [two-home experiment](reflex-notes.md#two-disposable-homes) reproduced an overwrite and a missing file after a successful `sync`. Preserve the queue and recovery behavior. Apply Q8 and Q10 before closing the original Pi session.
 

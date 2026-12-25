@@ -2,7 +2,7 @@
 
 Connectoid is a Rust rewrite of Reflex for Pi on Linux, starting with Omarchy. The goal is to manage Pi sessions across machines and move a selected session without disturbing the others. Pi Fabric stays an extension inside Pi.
 
-**Start with the [planning brief](docs/planning/README.md).** It identifies the current design question, agreed scope, and proposed checks. No implementation has been approved.
+[Build Connectoid and check your Pi session](docs/handoff.md) · [Planning brief](docs/planning/README.md)
 
 ## Where to look
 

@@ -4,7 +4,7 @@
 
 **First dogfood run.** Start Pi sessions A and B in one Omarchy project. Move B to an existing VPS. A must still answer locally. B must answer there with its own history and read the uncommitted edit through `fabric_exec` after Omarchy disconnects.
 
-This is a proposed order, not implementation approval. Use Linux Reflex `0c7840be` as the behavior reference. Compare the Rust tree at `de76796a` without importing source until [Q5b](grilling.md#q5b-can-connectoid-reuse-reflex-source) is settled. Keep Herdr Core for terminals and transport. Pi owns the conversation. Fabric stays inside Pi.
+The owner approved starting the translation in this order. See the [implementation and test record](../handoff.md) for what works. Use Linux Reflex `0c7840be` as the behavior reference. Compare the Rust tree at `de76796a` without importing source until [Q5b](grilling.md#q5b-can-connectoid-reuse-reflex-source) is settled. Keep Herdr Core for terminals and transport. Pi owns the conversation. Fabric stays inside Pi.
 
 ## Landing order
 
