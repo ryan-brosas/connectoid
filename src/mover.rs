@@ -169,7 +169,7 @@ impl Move<'_> {
             .context("missing verified environment")?;
         if !local {
             self.remote.verify_host()?;
-            cmd.args(["--on", self.remote.machine]);
+            cmd.args(["--on", self.remote.id]);
         }
         let result = cmd
             .arg("--cwd")

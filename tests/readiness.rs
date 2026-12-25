@@ -95,7 +95,7 @@ fn ready_host_runs_one_static_check() {
             vec![
                 "exec",
                 "--on",
-                "vps",
+                "abc",
                 "--timeout",
                 "15",
                 "--",

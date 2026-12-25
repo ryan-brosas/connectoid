@@ -41,7 +41,7 @@ impl Remote<'_> {
             .args([
                 "exec",
                 "--on",
-                self.machine,
+                self.id,
                 "-i",
                 "--timeout",
                 "90",

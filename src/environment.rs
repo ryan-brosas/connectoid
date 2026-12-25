@@ -140,7 +140,7 @@ pub fn probe_with(
     let remote = runner.hc(&[
         "exec",
         "--on",
-        machine,
+        &id,
         "--timeout",
         "15",
         "--",

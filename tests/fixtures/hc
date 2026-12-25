@@ -32,7 +32,7 @@ case "$1" in
     esac
     jq -nc --arg addr "$2" --arg cwd "$cwd" --arg state "$state" --arg activity "$activity" --arg id "$id" --argjson turn "$turn" --argjson pid "$pid" '{address:$addr,created_ms:42,pid:$pid,keep:false,rm:false,turn:$turn,state:$state,reported:true,labels:{"reflex.session":$id},status:{app:"pi",state:$activity},foreground:{cwd:$cwd,pid:$pid}}' ;;
   exec)
-    test "$2" = --on && test "$3" = fixture || exit 89
+    test "$2" = --on && test "$3" = fake1 || exit 89
     shift 3
     if [ "$1" = -i ]; then shift; fi
     test "$1" = --timeout && test "$3" = -- && test "$4" = sh || exit 90
@@ -89,7 +89,7 @@ case "$1" in
   run)
     address=t4; parent=yes
     while [ "$1" != -- ]; do
-      case "$1" in --cwd) cwd=$2 ;; --on) test "$2" = fixture; address=fixture/t3 ;; --no-parent) parent=no ;; esac
+      case "$1" in --cwd) cwd=$2 ;; --on) test "$2" = fake1; address=fixture/t3 ;; --no-parent) parent=no ;; esac
       shift
     done
     shift
