@@ -25,18 +25,18 @@ pub fn clean_path(path: &Path) -> bool {
 
 pub struct Remote<'a> {
     pub machine: &'a str,
+    pub id: &'a str,
 }
 impl Remote<'_> {
-    pub(crate) fn exec(&self, script: &str, args: &[&str], input: &[u8]) -> Result<String> {
+    pub(crate) fn verify_host(&self) -> Result<()> {
         ensure!(
-            !self.machine.is_empty()
-                && !self.machine.starts_with('-')
-                && self
-                    .machine
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
-            "bad destination"
+            crate::environment::machine_id(self.machine)?.as_deref() == Some(self.id),
+            "Core machine disconnected or changed"
         );
+        Ok(())
+    }
+    pub(crate) fn exec(&self, script: &str, args: &[&str], input: &[u8]) -> Result<String> {
+        self.verify_host()?;
         let mut child = Command::new("hc")
             .args([
                 "exec",

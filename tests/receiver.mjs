@@ -4,7 +4,11 @@ import { writeFileSync } from 'node:fs';
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent';
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 
-const [file, receipt] = process.argv.slice(2);
+const [sessionFlag, file, extensionFlag, entry, receiptFlag, receipt] = process.argv.slice(2);
+assert.equal(sessionFlag,'--session');
+assert.equal(extensionFlag,'-e');
+if (receipt) assert.equal(receiptFlag,'-e');
+const sourceCheck = !receipt;
 const cwd = process.cwd();
 const agentDir = join(process.env.HOME,'.pi','agent');
 const manager = SessionManager.open(file);
@@ -16,6 +20,8 @@ if (process.env.MODE === 'pair') {
   assert.equal(entries[2].parentId,entries[1].id);
   assert.equal(entries[1].parentId,entries[0].id);
   assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker',undefined,'completed before close']);
+} else if (sourceCheck) {
+  assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker']);
 } else {
   assert.deepEqual(entries.map(e=>e.message?.content),['B-only marker','completed before close']);
 }
@@ -27,7 +33,8 @@ fixture.setResponses([
   context => {
     const history = JSON.stringify(context.messages);
     assert.match(history,/B-only marker/);
-    assert.match(history,/completed before close/);
+    if (sourceCheck) assert.doesNotMatch(history,/completed before close/);
+    else assert.match(history,/completed before close/);
     assert.doesNotMatch(history,/A-only marker|Local A question/);
     const result = context.messages.at(-1);
     assert.equal(result.role, 'toolResult');
@@ -36,8 +43,8 @@ fixture.setResponses([
     return fauxAssistantMessage('read the workspace');
   },
 ]);
-const loader = new DefaultResourceLoader({cwd,agentDir,noExtensions:true,noSkills:true,noPromptTemplates:true,noThemes:true,noContextFiles:true,
- additionalExtensionPaths:[join(process.env.PI_FABRIC_ROOT,'dist/extension-bootstrap.js'),receipt],
+const loader = new DefaultResourceLoader({cwd,agentDir,noExtensions:process.env.MODE !== 'pair',noSkills:true,noPromptTemplates:true,noThemes:true,noContextFiles:true,
+ additionalExtensionPaths:sourceCheck ? [entry] : [entry,receipt],
  extensionFactories:[pi=>pi.registerProvider(model.provider,{api:model.api,baseUrl:'http://offline.invalid',apiKey:'fixture',models:[model],streamSimple:fixture.provider.streamSimple})]});
 await loader.reload();
 assert.deepEqual(loader.getExtensions().errors,[]);

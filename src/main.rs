@@ -20,14 +20,24 @@ fn main() -> Result<()> {
             serde_json::to_string(&connectoid::mover::queue(id)?.phase()?)?
         ),
         [cmd, id] if cmd == "cancel" => connectoid::mover::queue(id)?.cancel()?,
-        [cmd, id, cwd, file, machine, parent, confirm]
-            if cmd == "move" && confirm == "--confirm" =>
-        {
+        [
+            cmd,
+            id,
+            cwd,
+            file,
+            machine,
+            parent,
+            confirm,
+            machine_id,
+            build,
+        ] if cmd == "move" && confirm == "--confirm" => {
             let phase = connectoid::mover::run(
                 Identity::here(id, cwd)?,
                 file.into(),
                 machine,
                 parent.into(),
+                machine_id,
+                build,
             )?;
             println!("{}", serde_json::to_string(&phase)?);
             if phase != connectoid::handoff::Phase::DestinationReady {
@@ -35,7 +45,7 @@ fn main() -> Result<()> {
             }
         }
         _ => bail!(
-            "usage: connectoid status ID CWD | check MACHINE | move ID CWD FILE MACHINE PARENT --confirm | progress ID | cancel ID"
+            "usage: connectoid status ID CWD | check MACHINE | move ID CWD FILE MACHINE PARENT --confirm MACHINE_ID BUILD | progress ID | cancel ID"
         ),
     }
     Ok(())

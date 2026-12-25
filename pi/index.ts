@@ -26,8 +26,10 @@ async function move(ctx: ExtensionContext, machine: string, parent: string) {
     throw new Error("Move requires a saved, labelled, default-profile Pi and PI_FABRIC_ROOT.");
   }
   const check = JSON.parse((await run(binary, ["check", machine])).stdout);
-  if (check.state !== "ready") return check;
-  const message = `Move ${id} (${pane}) from ${cwd} to a new directory under ${machine}:${parent}?\nThis copies Git history, Git-visible files and this conversation. The source closes after verification. Use only a trusted, credential-free project.`;
+  if (check.state !== "disk_match" && check.state !== "update_needed") return check;
+  if (!check.machine_id || !/^[a-f0-9]{64}$/.test(check.build)) throw new Error("Missing machine or Fabric identity");
+  const action = check.state === "update_needed" ? "Install and verify" : "Verify (install if needed)";
+  const message = `Move ${id} (${pane}) from ${cwd} to a new directory under ${machine}:${parent}?\n${action} Fabric ${check.build} on ${machine} only. No Pi or dependency installs.\nThis copies Git history, Git-visible files and this conversation. The source closes after verification. Use only a trusted, credential-free project.`;
   if (!await ctx.ui.confirm("Move this Pi session?", message)) return { state: "declined" };
   if (ctx.sessionManager.getSessionId() !== id || ctx.sessionManager.getSessionFile() !== file) throw new Error("Session changed");
   // The mover must survive closing this Pi. A Core dispatch is not completion.
@@ -36,7 +38,7 @@ async function move(ctx: ExtensionContext, machine: string, parent: string) {
     if (process.env[key]) env.push(`${key}=${process.env[key]}`);
   }
   const { stdout } = await run("hc", ["run", "--bg", "--json", "--no-parent", "--no-notify", "--rm", "--cwd", cwd,
-    "--", "env", ...env, binary, "move", id, cwd, file, machine, parent, "--confirm"]);
+    "--", "env", ...env, binary, "move", id, cwd, file, machine, parent, "--confirm", check.machine_id, check.build]);
   return { state: "submitted", mover: JSON.parse(stdout).address, id };
 }
 

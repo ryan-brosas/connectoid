@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createAgentSession, DefaultResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent';
-import { fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai';
+import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 
 const { FIXTURE, SOURCE: cwd, PI_CODING_AGENT_DIR: agentDir } = process.env;
 const fixture = fauxProvider({provider:'offline-pair', tokensPerSecond:100000});
@@ -19,9 +19,11 @@ const open = async id => {
 const a = await open('A');
 const b = await open('B');
 try {
-  let approved = false;
+  let approved = false, prompts = 0;
   const notes = [];
   await b.bindExtensions({onError:e=>console.error(e.error),uiContext:{...b.extensionRunner.getUIContext(), notify:m=>notes.push(m), confirm: async (_title,msg)=> {
+    prompts++;
+    if (process.env.MODE === 'pair') assert.match(msg,/Install and verify Fabric [a-f0-9]{64} on fixture only/);
     assert.match(msg,/B \(t2\)/); assert.match(msg,/fixture:/); return approved;
   }}});
   await a.bindExtensions({});
@@ -29,9 +31,27 @@ try {
   await b.prompt(request);
   assert.equal(JSON.parse(notes.at(-1)).state,'declined');
   assert(!existsSync(join(FIXTURE,'closed')));
+  assert(!existsSync(join(FIXTURE,'updates')));
+  assert.equal(prompts,1);
   approved=true;
-  await b.prompt(request);
-  assert.equal(JSON.parse(notes.at(-1)).state,'submitted');
+  if (process.env.MODE === 'switch') {
+    fixture.setResponses([
+      fauxAssistantMessage([fauxToolCall('connectoid_move', {machine:'fixture', parent:join(FIXTURE,'vps/work')})], {stopReason:'toolUse'}),
+      context => {
+        const result = context.messages.at(-1);
+        assert.equal(result.toolName,'connectoid_move');
+        assert.equal(JSON.parse(result.content[0].text).state,'submitted');
+        return fauxAssistantMessage('Queued B');
+      },
+    ]);
+    await b.setModel(model);
+    await b.prompt('Move B to fixture.');
+    assert.equal(b.messages.at(-1).content[0].text,'Queued B');
+  } else {
+    await b.prompt(request);
+    assert.equal(JSON.parse(notes.at(-1)).state,'submitted');
+  }
+  assert.equal(prompts,2, 'exactly one confirmation per move request');
   if (process.env.MODE === 'pair') assert.equal(readFileSync(join(FIXTURE,'vps/delivered'),'utf8'),'B');
   else {
     assert.equal(JSON.parse(readFileSync(join(process.env.HOME,'.local/state/connectoid/B.json'))),'queued');

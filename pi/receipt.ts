@@ -1,14 +1,40 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Loaded only in the newly launched Pi, beside its private one-use receipt.
+type Reply = { ok: boolean; value?: { runtime: unknown; text: string } };
+
+// Fabric's host program runs in this Pi under its normal policy, without a model turn.
 export default function receipt(pi: ExtensionAPI) {
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
+    const probe = process.env.CONNECTOID_PROBE === "1";
     const s = ctx.sessionManager;
-    writeFileSync(fileURLToPath(new URL("./started.json", import.meta.url)), JSON.stringify({
-      id: s.getSessionId(), cwd: s.getCwd(), file: s.getSessionFile(),
-      pane: process.env.HC_TERMINAL_ID, fabric: pi.getActiveTools().includes("fabric_exec"),
-    }), { flag: "wx", mode: 0o600 });
+    const name = `.connectoid-${randomUUID()}`;
+    const workspace = probe ? process.env.CONNECTOID_WORKSPACE! : s.getCwd();
+    const path = join(workspace, name);
+    const nonce = randomUUID();
+    try {
+      const toolPath = pi.getAllTools().find(t => t.name === "fabric_exec")?.sourceInfo.path;
+      if (!toolPath || !pi.getActiveTools().includes("fabric_exec")) return;
+      writeFileSync(path, nonce, { flag: "wx", mode: 0o600 });
+      let result: Reply;
+      try {
+        result = await new Promise<Reply>(resolve => {
+          const timer = setTimeout(() => resolve({ok:false}), 15000);
+          pi.events.emit("pi-fabric:program:run:v1", {
+            code: `return {runtime:(await fabric.tools.call({ref:"prewalk.status",args:{}})).runtime, text:await pi.read(${JSON.stringify(path)})}`,
+            reply: (reply: Reply) => { clearTimeout(timer); resolve(reply); },
+          });
+        });
+      } finally { unlinkSync(path); }
+      if (!result.ok || !result.value?.text.includes(nonce)) return;
+      const target = new URL(probe ? "./probe.json" : "./started.json", import.meta.url);
+      writeFileSync(fileURLToPath(target), JSON.stringify({
+        id: s.getSessionId(), cwd: s.getCwd(), workspace, file: s.getSessionFile(),
+        pane: process.env.HC_TERMINAL_ID, toolPath, read: true, runtime: result.value.runtime,
+      }), { flag: "wx", mode: 0o600 });
+    } finally { if (probe) ctx.shutdown(); }
   });
 }

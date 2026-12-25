@@ -139,6 +139,7 @@ fn stale_same_version_build_needs_update() {
     assert_eq!(readiness.state, State::UpdateNeeded);
     assert_eq!(readiness.installed_pi.as_deref(), Some("1.11.0"));
     assert_eq!(readiness.installed_fabric_sha256.as_deref(), Some(STALE));
+    assert_eq!(serde_json::to_value(State::Ready).unwrap(), "disk_match");
     // A different Pi version is a Pi mismatch.
     let out = remote("1.10.0", FABRIC, "1");
     assert_eq!(probe_remote(&requirements(), &out).state, State::PiMismatch);
@@ -146,6 +147,7 @@ fn stale_same_version_build_needs_update() {
 
 #[test]
 fn pi_mismatch_wins_over_fabric_mismatch() {
+    assert_ne!(State::PiMismatch, State::UpdateNeeded);
     let out = remote("1.10.0", STALE, "1");
     let readiness = probe_remote(&requirements(), &out);
     assert_eq!(readiness.state, State::PiMismatch);

@@ -1,6 +1,7 @@
 use crate::{
     core::{Binding, Identity, hc_json, inspect, valid_address},
     environment::{self, State},
+    fabric::Installation,
     handoff::{self, Driver, Launch, Phase, Source},
     queue::Queue,
     transcript,
@@ -31,6 +32,7 @@ struct Copy {
     dir: PathBuf,
     cwd: PathBuf,
     first: Vec<u8>,
+    fabric: Installation,
     manifest: String,
     transcript: PathBuf,
 }
@@ -44,12 +46,20 @@ struct Move<'a> {
     file: PathBuf,
     parent: PathBuf,
     remote: Remote<'a>,
+    build: &'a str,
     queue: Queue,
     copied: Option<Copy>,
     started: RefCell<Option<String>>,
 }
 
-pub fn run(session: Identity, file: PathBuf, machine: &str, parent: PathBuf) -> Result<Phase> {
+pub fn run(
+    session: Identity,
+    file: PathBuf,
+    machine: &str,
+    parent: PathBuf,
+    machine_id: &str,
+    build: &str,
+) -> Result<Phase> {
     ensure!(
         environment::valid_machine(machine) && clean_path(&parent) && clean_path(&file),
         "invalid destination or session path"
@@ -76,7 +86,11 @@ pub fn run(session: Identity, file: PathBuf, machine: &str, parent: PathBuf) -> 
         turn: Cell::new(None),
         file,
         parent,
-        remote: Remote { machine },
+        remote: Remote {
+            machine,
+            id: machine_id,
+        },
+        build,
         queue: q,
         copied: None,
         started: RefCell::default(),
@@ -149,7 +163,12 @@ impl Move<'_> {
         let label = format!("reflex.session={}", self.session.id);
         let mut cmd = Command::new("hc");
         cmd.args(["run", "--bg", "--json", "--no-parent", "--no-notify"]);
+        let copy = self
+            .copied
+            .as_ref()
+            .context("missing verified environment")?;
         if !local {
+            self.remote.verify_host()?;
             cmd.args(["--on", self.remote.machine]);
         }
         let result = cmd
@@ -165,6 +184,8 @@ impl Move<'_> {
                 "--session",
             ])
             .arg(file)
+            .arg("-e")
+            .arg(copy.fabric.entry(local))
             .arg("-e")
             .arg(dir.join("receipt.ts"))
             .output()?;
@@ -215,9 +236,13 @@ impl Move<'_> {
                     if let Some(r) = raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
                         && r["id"] == self.session.id
                         && r["cwd"].as_str() == cwd.to_str()
+                        && r["workspace"].as_str() == cwd.to_str()
                         && r["file"].as_str() == file.to_str()
                         && r["pane"].as_str() == address.rsplit('/').next()
-                        && r["fabric"] == true
+                        && self
+                            .copied
+                            .as_ref()
+                            .is_some_and(|c| c.fabric.accepts(&r, local))
                     {
                         return Launch::Verified;
                     }
@@ -237,15 +262,23 @@ impl Driver for Move<'_> {
         self.read_source().unwrap_or(Source::Disconnected)
     }
     fn stage(&mut self) -> Result<()> {
-        let report = environment::preflight(
+        let inspection = environment::preflight(
             self.remote.machine,
             env::var_os("CONNECTOID_REQUIRE_AGY").is_some(),
         )?;
+        let report = inspection.report;
         ensure!(
-            report.state == State::Ready,
+            matches!(report.state, State::Ready | State::UpdateNeeded),
             "destination not ready: {:?}",
             report.state
         );
+        ensure!(
+            report.machine_id.as_deref() == Some(self.remote.id) && inspection.build == self.build,
+            "machine or build changed after confirmation"
+        );
+        let fabric = inspection
+            .installation
+            .context("missing Fabric installation")?;
         let from = Path::new(&self.session.cwd);
         let project = workspace::git_toplevel(from)?;
         let temp = tempfile::tempdir()?;
@@ -277,7 +310,17 @@ impl Driver for Move<'_> {
         self.remote.recheck(&root, &manifest, &cwd)?;
         self.remote
             .check(&dir.join("receipt.ts"), &digest(RECEIPT))?;
+        fabric.prepare(&self.remote, &dir, &cwd, || {
+            ensure!(self.queue.phase()? == Some(Phase::Copying), "cancelled");
+            Ok(())
+        })?;
+        self.remote.recheck(&root, &manifest, &cwd)?;
+        ensure!(
+            workspace::build_manifest(&project)? == staged.manifest,
+            "source changed during runtime check"
+        );
         self.copied = Some(Copy {
+            fabric,
             transcript: transcript::session_dir(&dir, &cwd)?
                 .join(format!("move_{}.jsonl", self.session.id)),
             manifest,
@@ -292,6 +335,7 @@ impl Driver for Move<'_> {
             self.read_source()? == Source::Ready,
             "source changed before close"
         );
+        self.remote.verify_host()?;
         let result = Command::new("hc")
             .args(["kill", &self.pane, "--json"])
             .output()?;
@@ -322,6 +366,7 @@ impl Driver for Move<'_> {
             .recheck(&c.dir.join("project"), &c.manifest, &c.cwd)?;
         self.remote
             .check(&c.dir.join("receipt.ts"), &digest(RECEIPT))?;
+        c.fabric.verify(&self.remote)?;
         self.remote.check(&c.transcript, &digest(&data))
     }
     fn start(&self) -> Launch {

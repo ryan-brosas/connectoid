@@ -1,10 +1,8 @@
 //! Read-only readiness probe for a Herdr Core host.
 //!
-//! One question: can the chosen host run the required Pi environment? The
-//! probe reads `hc machine ls --json`, then runs one fixed shell snippet on
-//! the remote host. It installs nothing, asks for no approval, starts no Pi
-//! session and needs no credentials. A digest on disk is not proof that Pi
-//! loaded that build: see [`Readiness::installed_fabric_sha256`].
+//! `probe` checks Core, Pi and the bootstrap. `preflight` also fingerprints
+//! the runtime tree. Neither installs anything or opens a Pi session. Only
+//! a confirmed move exercises the selected package in a fresh Pi process.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -50,6 +48,8 @@ pub struct Requirements {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    /// All static checks passed. No code from the package has run yet.
+    #[serde(rename = "disk_match")]
     Ready,
     Disconnected,
     MissingPi,
@@ -163,31 +163,57 @@ pub fn machine_id(machine: &str) -> Result<Option<String>> {
     connected_id(&listed.stdout, machine)
 }
 
-/// Compare both loaded-code candidates. The bootstrap can stay identical across rebuilds.
-pub fn preflight(machine: &str, antigravity: bool) -> Result<Readiness> {
-    use crate::transport::{Remote, digest};
-    let root = std::path::PathBuf::from(
-        std::env::var_os("PI_FABRIC_ROOT")
-            .context("set PI_FABRIC_ROOT to the local Fabric package")?,
-    )
-    .join("dist");
+#[derive(Serialize)]
+pub struct Inspection {
+    #[serde(flatten)]
+    pub report: Readiness,
+    pub build: String,
+    #[serde(skip)]
+    pub(crate) installation: Option<crate::fabric::Installation>,
+}
+
+/// Inspection never starts the destination Pi or installs files. Even a disk
+/// match still needs the in-process exercise before closing the source.
+pub fn preflight(machine: &str, antigravity: bool) -> Result<Inspection> {
+    let build = crate::fabric::Build::local()?;
     let pi = Command::new("pi").arg("--version").output()?;
     ensure!(pi.status.success(), "cannot read Pi version");
     let needs = Requirements {
         pi: String::from_utf8(pi.stdout)?.trim().into(),
-        fabric_sha256: digest(&std::fs::read(root.join("extension-bootstrap.js"))?),
+        fabric_sha256: build.entry.clone(),
         antigravity,
     };
     let mut report = probe(machine, &needs)?;
-    if report.state == State::Ready {
-        let installed = Remote {machine}.exec(r#"root=${PI_FABRIC_ROOT:-$HOME/.pi/agent/npm/node_modules/pi-fabric}; sha256sum < "$root/dist/extension.js""#, &[], &[])?;
-        let expected = digest(&std::fs::read(root.join("extension.js"))?);
-        if installed.split_whitespace().next() != Some(&expected) {
-            report.state = State::UpdateNeeded;
-            report.detail = Some("Fabric runtime differs despite matching bootstrap".into());
-        }
-    }
-    Ok(report)
+    let id = build.id.clone();
+    let installation = if matches!(report.state, State::Ready | State::UpdateNeeded) {
+        let remote = crate::transport::Remote {
+            machine,
+            id: report
+                .machine_id
+                .as_deref()
+                .context("missing machine identity")?,
+        };
+        let installation = build.locate(&remote)?;
+        (report.state, report.detail) = if installation.current {
+            (
+                State::Ready,
+                Some("disk match only; runtime not tested".into()),
+            )
+        } else {
+            (
+                State::UpdateNeeded,
+                Some("Fabric runtime files differ".into()),
+            )
+        };
+        Some(installation)
+    } else {
+        None
+    };
+    Ok(Inspection {
+        report,
+        build: id,
+        installation,
+    })
 }
 
 pub fn valid_machine(name: &str) -> bool {

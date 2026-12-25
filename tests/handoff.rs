@@ -98,6 +98,22 @@ fn cancel_or_copy_failure_never_closes() {
     assert!(!Phase::Closing.cancellable());
 }
 #[test]
+fn interrupted_setup_requeues_only_while_disconnected_or_busy() {
+    for interrupted in [Source::Disconnected, Source::Busy] {
+        let mut m = Move {
+            fail: Some("copy"),
+            ..Default::default()
+        };
+        m.snapshots
+            .borrow_mut()
+            .extend([interrupted, Source::Ready]);
+        m.run(Phase::Queued, &["copy"]);
+        m.fail = None;
+        m.run(Phase::DestinationReady, &["copy", "close", "tail", "start"]);
+    }
+}
+
+#[test]
 fn close_refusal_stops_and_confirmed_failures_recover() {
     let mut m = Move {
         fail: Some("close"),

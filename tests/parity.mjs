@@ -50,6 +50,7 @@ esac\n`, {mode:0o700});
   assert.equal(body.mode,'resume');
   assert.equal(body.cwd,cwd);
   assert.match(body.session,/\/move_B\.jsonl$/);
-  assert.deepEqual(argv,['pi',...route.resumeArgs(body.kind,body.mode,body.session),'-e',resolve(cwd,'../receipt.ts')]);
+  assert.match(argv[4],/\/vps\/fabric\/dist\/extension-bootstrap\.js$/);
+  assert.deepEqual(argv,['pi',...route.resumeArgs(body.kind,body.mode,body.session),'-e',argv[4],'-e',resolve(cwd,'../receipt.ts')]);
   console.log('6 Core snapshots, queue hold and the resumed Pi argv match Linux decisions');
 } finally { rmSync(dir,{recursive:true,force:true}); }
