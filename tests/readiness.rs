@@ -84,6 +84,7 @@ fn ready_host_runs_one_static_check() {
     let readiness = probe_with(&stub, "vps", &requirements()).unwrap();
     assert_eq!(readiness.state, State::Ready);
     assert_eq!(readiness.machine, "vps");
+    assert_eq!(readiness.machine_id.as_deref(), Some("abc"));
     assert_eq!(readiness.installed_pi.as_deref(), Some("1.11.0"));
     assert_eq!(readiness.installed_fabric_sha256.as_deref(), Some(FABRIC));
     assert_eq!(readiness.detail, None);
@@ -112,12 +113,14 @@ fn disconnected_host_never_execs() {
     let stub = Stub::new((true, LISTING), None);
     let readiness = probe_with(&stub, "spare", &requirements()).unwrap();
     assert_eq!(readiness.state, State::Disconnected);
+    assert_eq!(readiness.machine_id, None);
     assert_eq!(readiness.installed_pi, None);
     assert_eq!(stub.calls(), vec![vec!["machine", "ls", "--json"]]);
     // Not listed at all.
     let stub = Stub::new((true, LISTING), None);
     let readiness = probe_with(&stub, "ghost", &requirements()).unwrap();
     assert_eq!(readiness.state, State::Disconnected);
+    assert_eq!(readiness.machine_id, None);
     assert_eq!(stub.calls().len(), 1);
     // Another machine reaches the same host, but the name is not exact.
     let listing = json!({"machines":[{"name":"vps-alias","target":"vps","state":"connected"}]});
@@ -136,12 +139,50 @@ fn stale_same_version_build_needs_update() {
     assert_eq!(readiness.state, State::UpdateNeeded);
     assert_eq!(readiness.installed_pi.as_deref(), Some("1.11.0"));
     assert_eq!(readiness.installed_fabric_sha256.as_deref(), Some(STALE));
-    // A different Pi version also needs an update.
+    // A different Pi version is a Pi mismatch.
     let out = remote("1.10.0", FABRIC, "1");
-    assert_eq!(
-        probe_remote(&requirements(), &out).state,
-        State::UpdateNeeded
-    );
+    assert_eq!(probe_remote(&requirements(), &out).state, State::PiMismatch);
+}
+
+#[test]
+fn pi_mismatch_wins_over_fabric_mismatch() {
+    let out = remote("1.10.0", STALE, "1");
+    let readiness = probe_remote(&requirements(), &out);
+    assert_eq!(readiness.state, State::PiMismatch);
+    assert_eq!(readiness.installed_pi.as_deref(), Some("1.10.0"));
+    assert_eq!(readiness.installed_fabric_sha256.as_deref(), Some(STALE));
+}
+
+#[test]
+fn connected_host_requires_a_safe_id_and_unambiguous_name() {
+    let out = remote("1.11.0", FABRIC, "1");
+    // Duplicate exact names are ambiguous and never exec.
+    let listing = json!({"machines":[
+        {"name":"vps","state":"connected","id":"abc"},
+        {"name":"vps","state":"connected","id":"def"}
+    ]});
+    let stub = Stub::new((true, &listing.to_string()), Some((true, &out)));
+    assert!(probe_with(&stub, "vps", &requirements()).is_err());
+    assert_eq!(stub.calls().len(), 1);
+    // A connected row without an id is refused before exec.
+    let listing = json!({"machines":[{"name":"vps","state":"connected"}]});
+    let stub = Stub::new((true, &listing.to_string()), Some((true, &out)));
+    assert!(probe_with(&stub, "vps", &requirements()).is_err());
+    assert_eq!(stub.calls().len(), 1);
+    // Empty and unsafe ids are refused before exec.
+    for id in ["", "bad id", "--on", "vps\n", "é"] {
+        let listing = json!({"machines":[{"name":"vps","state":"connected","id":id}]});
+        let stub = Stub::new((true, &listing.to_string()), Some((true, &out)));
+        assert!(probe_with(&stub, "vps", &requirements()).is_err(), "{id:?}");
+        assert_eq!(stub.calls().len(), 1, "{id:?}");
+    }
+    // A disconnected exact row needs no id and reports none.
+    let listing = json!({"machines":[{"name":"vps","state":"disconnected"}]});
+    let stub = Stub::new((true, &listing.to_string()), None);
+    let readiness = probe_with(&stub, "vps", &requirements()).unwrap();
+    assert_eq!(readiness.state, State::Disconnected);
+    assert_eq!(readiness.machine_id, None);
+    assert_eq!(stub.calls().len(), 1);
 }
 
 #[test]
@@ -245,6 +286,9 @@ fn bad_machine_names_are_rejected_before_any_hc_call() {
     // The default probe validates before it spawns hc.
     assert!(probe("-oProxyCommand=x", &requirements()).is_err());
     assert!(probe("", &requirements()).is_err());
+    // The id lookup validates the name before it spawns hc.
+    assert!(environment::machine_id("-oProxyCommand=x").is_err());
+    assert!(environment::machine_id("").is_err());
 }
 
 fn static_check(home: &Path, root: Option<&Path>, path: &str) -> String {

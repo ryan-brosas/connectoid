@@ -56,14 +56,18 @@ pub enum State {
     MissingFabric,
     UpdateNeeded,
     MissingAgy,
+    PiMismatch,
 }
 
 /// The result of one probe. Missing parts are resolved before version
 /// mismatches: `MissingPi`, then `MissingFabric`, then `MissingAgy`, then
-/// `UpdateNeeded`, then `Ready`.
+/// `PiMismatch`, then `UpdateNeeded`, then `Ready`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Readiness {
     pub machine: String,
+    /// The id from the exact connected `machine ls` row. `None` when the host
+    /// is not connected.
+    pub machine_id: Option<String>,
     pub state: State,
     /// The version the host reported, when `pi` ran there.
     pub installed_pi: Option<String>,
@@ -122,16 +126,17 @@ pub fn probe_with(
     }
     let listed = runner.hc(&["machine", "ls", "--json"])?;
     ensure!(listed.success, "hc machine ls failed");
-    if !connected(&listed.stdout, machine)? {
+    let Some(id) = connected_id(&listed.stdout, machine)? else {
         return Ok(Readiness {
             machine: machine.to_owned(),
+            machine_id: None,
             state: State::Disconnected,
             installed_pi: None,
             installed_fabric_sha256: None,
             agy: false,
             detail: Some("host is not connected".to_owned()),
         });
-    }
+    };
     let remote = runner.hc(&[
         "exec",
         "--on",
@@ -145,7 +150,17 @@ pub fn probe_with(
     ])?;
     ensure!(remote.success, "hc exec failed");
     let facts = parse(&remote.stdout)?;
-    Ok(evaluate(machine, requirements, facts))
+    Ok(evaluate(machine, &id, requirements, facts))
+}
+
+/// Read the exact connected row's id from `hc machine ls --json`.
+pub fn machine_id(machine: &str) -> Result<Option<String>> {
+    if !valid_machine(machine) {
+        bail!("invalid machine name");
+    }
+    let listed = Hc.hc(&["machine", "ls", "--json"])?;
+    ensure!(listed.success, "hc machine ls failed");
+    connected_id(&listed.stdout, machine)
 }
 
 /// Compare both loaded-code candidates. The bootstrap can stay identical across rebuilds.
@@ -189,16 +204,33 @@ pub fn valid_machine(name: &str) -> bool {
 struct Row {
     name: String,
     state: String,
+    #[serde(default)]
+    id: Option<String>,
 }
 
-fn connected(stdout: &[u8], machine: &str) -> Result<bool> {
+fn connected_id(stdout: &[u8], machine: &str) -> Result<Option<String>> {
     let listing: Value =
         serde_json::from_slice(stdout).context("hc machine ls returned invalid JSON")?;
     let rows: Vec<Row> = serde_json::from_value(listing["machines"].clone())
         .context("hc machine ls returned an unexpected machine list")?;
-    Ok(rows
-        .iter()
-        .any(|row| row.name == machine && row.state == "connected"))
+    let mut matching = rows.iter().filter(|row| row.name == machine);
+    let Some(row) = matching.next() else {
+        return Ok(None);
+    };
+    ensure!(
+        matching.next().is_none(),
+        "hc machine ls listed the machine more than once"
+    );
+    if row.state != "connected" {
+        return Ok(None);
+    }
+    let id = row
+        .id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("connected machine has no id"))?;
+    ensure!(valid_machine(id), "connected machine has an invalid id");
+    Ok(Some(id.to_owned()))
 }
 
 struct Facts {
@@ -252,7 +284,12 @@ fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn evaluate(machine: &str, requirements: &Requirements, facts: Facts) -> Readiness {
+fn evaluate(
+    machine: &str,
+    machine_id: &str,
+    requirements: &Requirements,
+    facts: Facts,
+) -> Readiness {
     let (state, detail) = if facts.pi.is_none() {
         (State::MissingPi, Some("pi is not installed"))
     } else if facts.fabric_sha256.is_none() {
@@ -264,7 +301,7 @@ fn evaluate(machine: &str, requirements: &Requirements, facts: Facts) -> Readine
         (State::MissingAgy, Some("agy is not installed"))
     } else if facts.pi.as_deref() != Some(requirements.pi.as_str()) {
         (
-            State::UpdateNeeded,
+            State::PiMismatch,
             Some("the installed pi version differs from the required version"),
         )
     } else if facts.fabric_sha256.as_deref() != Some(requirements.fabric_sha256.as_str()) {
@@ -277,6 +314,7 @@ fn evaluate(machine: &str, requirements: &Requirements, facts: Facts) -> Readine
     };
     Readiness {
         machine: machine.to_owned(),
+        machine_id: Some(machine_id.to_owned()),
         state,
         installed_pi: facts.pi,
         installed_fabric_sha256: facts.fabric_sha256,
