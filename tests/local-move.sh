@@ -32,6 +32,11 @@ if [ "$1" = --version ]; then
   if [ "$MODE" = pi-mismatch ] && [ "$HOME" = "$FIXTURE/vps" ]; then touch "$FIXTURE/injected"; echo 1.10.0; else echo 1.11.0; fi
   exit
 fi
+if [ "$MODE" = ok ] || [ "$MODE" = pair ]; then
+  git -c core.fsmonitor=false -C "$CONNECTOID_WORKSPACE" -c core.untrackedCache=true \
+    status --porcelain=v2 --branch --no-ahead-behind -z --untracked-files=normal --no-renames >/dev/null
+  cmp "$SOURCE/.git/index" "$CONNECTOID_WORKSPACE/.git/index"
+fi
 if [ -n "${STALE_RUNTIME:-}" ]; then
   set -- "$1" "$2" "$3" "$4" "$5" "$6" -e "$FIXTURE/stale.ts" "$7" "$8"
 fi
@@ -40,6 +45,9 @@ PI
 chmod 700 "$FIXTURE/bin/pi"
 export PATH="$FIXTURE/bin:$PATH"
 git -C "$SOURCE" init -qb fixture
+if [[ $MODE == ok || $MODE == pair ]]; then
+  git -C "$SOURCE" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm initial --allow-empty --no-gpg-sign
+fi
 printf 'base\n' > "$SOURCE/edit"
 git -C "$SOURCE" add edit
 printf 'uncommitted-B\n' > "$SOURCE/edit"

@@ -192,7 +192,7 @@ printf %s "$stage""#,
         let proof = host.exec(r#"export PATH="$HOME/.local/bin:$PATH"
 cd "$3"
 test ! -e "$3/probe.json"
-CONNECTOID_WORKSPACE="$2" CONNECTOID_PROBE=1 timeout 35s pi --offline --mode rpc --no-session -e "$1/dist/extension-bootstrap.js" -e "$3/receipt.ts" </dev/null >/dev/null
+GIT_OPTIONAL_LOCKS=0 CONNECTOID_WORKSPACE="$2" CONNECTOID_PROBE=1 timeout 35s pi --offline --mode rpc --no-session -e "$1/dist/extension-bootstrap.js" -e "$3/receipt.ts" </dev/null >/dev/null
 cat -- "$3/probe.json""#, &[path,cwd.to_str().unwrap(),dir.to_str().unwrap()], &[])
             .context("destination Pi could not exercise the requested Fabric build")?;
         let receipt: Value = serde_json::from_str(&proof)?;
