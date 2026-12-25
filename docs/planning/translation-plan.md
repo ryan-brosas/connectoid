@@ -1,0 +1,66 @@
+# Translate the Linux Reflex handoff to Rust
+
+[Planning brief](README.md) · [Linux source map](reflex-notes.md#linux-behavior-to-translate) · [Reference checks](reflex-notes.md#reference-checks-to-rerun)
+
+**First dogfood run.** Start Pi sessions A and B in one Omarchy project. Move B to an existing VPS. A must still answer locally. B must answer there with its own history and read the uncommitted edit through `fabric_exec` after Omarchy disconnects.
+
+This is a proposed order, not implementation approval. Use Linux Reflex `0c7840be` as the behavior reference. Compare the Rust tree at `de76796a` without importing source until [Q5b](grilling.md#q5b-can-connectoid-reuse-reflex-source) is settled. Keep Herdr Core for terminals and transport. Pi owns the conversation. Fabric stays inside Pi.
+
+## Landing order
+
+Start PR 1 on a work branch. Branch PRs 2 and 3 independently after PR 1. PR 4 needs both. Run the first handoff before extending the controls in PR 5. The paths below describe proposed edits, not existing files.
+
+| PR | Depends on | Proposed files | Result |
+| --- | --- | --- | --- |
+| 1 | None | `Cargo.toml`, `Cargo.lock`, `src/{main,core,status}.rs`, `pi/index.ts`, `tests/status.rs` | Identify the current Pi session and its possible destinations. |
+| 2 | 1 | `src/{workspace,transcript}.rs`, `tests/copy.rs` | Stage and verify one project and one conversation without closing Pi. |
+| 3 | 1 | `src/{machines,environment}.rs`, `tests/readiness.rs` | Establish whether the chosen host can run the requested Pi environment. |
+| 4 | 2 and 3 | `src/{main,handoff,metrics}.rs`, `pi/index.ts`, `tests/handoff.rs` | Move once, wait when busy, and recover on failure. |
+| 5 | 4 | `src/{dispatch,stopped}.rs`, `pi/index.ts`, `tests/dispatch.rs` | Send, start and resume from Pi without misrouting a request. |
+
+For each PR, include the module declarations and test fixtures it needs. Keep the Pi extension thin. Rust owns the move after the source Pi process exits. The [rail's per-pane command](reflex-notes.md#actions-and-the-linux-rail) is the reference. Do not call the machine-wide `move` action for B.
+
+**Verification.** Run the tests, drive the live check, and measure the listed cost before landing each PR. Replay equivalent inputs against the parent revision first, or Linux Reflex when the operation is new. Use the same hosts and files. Compare five warm runs and investigate a median above 1.25 times the baseline before proceeding. This is a proposed review trigger, not a release target. Keep checks that preserve work even if they cost time. Ask the owner to review changes to commands, prompts, status and recovery before merging.
+
+**Build choice.** Keep a normal Cargo workspace. On Omarchy, try [Prism Forge](reflex-notes.md#prism-forge-build-check) alongside Cargo on the same locked crate. Compare test results and run the same live check with both binaries. If the compiler version is unsupported or results differ, use Cargo. A VPS running a built binary should not need either compiler.
+
+## PR 1. Identify B without changing it
+
+- [ ] Read the current session ID and folder through the [Pi extension](reflex-notes.md#pi-extension-entry-points). Match them to the Core pane and machine. Accept the Pi ID or corresponding transcript path. A folder alone cannot distinguish A from B. Expose one read-only status operation to `/connectoid status` and a native Pi tool callable through `fabric_exec`.
+- [ ] Test two sessions in one folder, missing identity, a non-Pi pane, and a disconnect followed by an empty snapshot. Keep held rows distinguishable from live ones. Never infer a move target from the newest file.
+- [ ] In B, ask “Is my VPS ready?” and run the command. Both must identify B, agree on the host state and leave A and B untouched. Repeat with no VPS configured. Confirm the native tool actually ran.
+- [ ] Measure time to show current state and count Core requests per refresh. A status check must start zero moves or installs.
+
+## PR 2. Verify the files before closing anything
+
+- [ ] Use the approved project mapping for this machine. Map the repository root, Pi's working subdirectory, the session folder and the JSONL header together. Copy Git-visible changes, local history and only B's transcript. Preserve the profile. Repeat the copy without duplicating records.
+- [ ] Reproduce the [two-home cases](reflex-notes.md#two-disposable-homes). Check file types and contents, not the copy exit code. Preserve a conflicting VPS checkout in place and use a separate workspace. Insufficient space or an incomplete copy must leave the source open. Never apply a merge without approval.
+- [ ] On a disposable VPS project, stage a mounted project twice. Inspect the index, untracked file and both conflicting edits. Open the staged transcript with Pi's session reader. Verify B's ID and mapped directory, no A transcript, no duplicate final line and no second folder prompt. Neither live session should move yet.
+- [ ] Measure first and repeat transfer time and bytes. Count transcript bytes separately from project bytes.
+
+## PR 3. Check the selected VPS
+
+- [ ] Distinguish a saved host, a connected host and a usable Pi environment. Check the working folder, Pi, selected skills and exclusions, model access, and the Fabric build Pi actually loaded. Check `agy acp` when using Antigravity. Keep sign-in separate from project transfer.
+- [ ] Test two builds with the same version, an unloaded update, a missing dependency and two older hosts. Outside a handoff, require approval. A confirmed [Move](grilling.md#q16a-does-move-authorize-a-fabric-update) covers the latest local Omarchy build only on the selected host. Keep the source available if setup fails. Do not silently decide [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination).
+- [ ] With the desktop offline after setup, start Pi directly on the VPS. Get a model response, use an included skill and read a local file through `fabric_exec`. Select Antigravity through `/model` and confirm an ACP reply in that session. No second host should change.
+- [ ] Measure time to check a current host separately from time to update a stale one. A current host needs zero reinstalls.
+
+## PR 4. Move B and recover if it fails
+
+- [ ] Route the command and conversational request through the same confirmed operation. Bind the request to B, its source pane and the selected machine. Record [local outcomes](grilling.md#q11-what-should-we-record-during-dogfooding) without names, paths, messages, credentials or raw errors.
+- [ ] Apply [Q20](grilling.md#q20-what-if-pi-is-busy-when-you-choose-move). Queue while busy or another move runs. Hold the queue across a disconnect. Allow cancellation while queued or copying. When ready, check the destination and stage the files. Recheck B's identity and readiness before closing. If another turn began, queue again and recopy after it ends.
+- [ ] Close only B and wait for its pane to disappear. Refresh the final complete transcript lines. Resume B with `--session` on the VPS. Check the returned session, machine and mapped workspace. A dispatch receipt, a shell prompt or successful extraction alone cannot establish readiness.
+- [ ] Test cancel, close refusal, failed final copy, failed resume, lost receipt and failure to reopen. If close fails, do not start a second B. On confirmed post-close failure, [try the original session](reflex-notes.md#what-the-mover-counts-as-success) and distinguish recovered from recovery needed. On an ambiguous timeout, check for a late destination before starting another writer. Do not replay the last prompt.
+- [ ] Run the [first dogfood check](#translate-the-linux-reflex-handoff-to-rust) on a disposable project. Put different markers in A and B's conversations and one edit on disk. Verify A's local answer before disconnecting Omarchy. Verify B's remote answer and actual file read afterward. Repeat with a busy B, then cancel a queued move. Expect one completed handoff in the busy case and none in the cancelled case.
+- [ ] Measure queue wait separately from copy time and the interval between source close and destination readiness. Count duplicate sessions and misdirected prompts. Either count above zero fails.
+
+## PR 5. Match the remaining Pi session controls
+
+- [ ] Translate the [routing decisions](reflex-notes.md#what-jev-decides) for Pi only. Preserve live matches, profile-aware resume, the pending dispatch cancellation window, stopped sessions and explicit close. Keep the same authorization checks on each entry point. Do not treat a lost link as permission to retry a prompt.
+- [ ] Replay clear, uncertain and non-Pi-only choices with fixed model answers. Exercise denied actions, a transient disconnect and a deliberate close. A refusal must cause no dispatch.
+- [ ] Send a unique message to A with B still present. Check A receives it once and B never receives it. Resume a stopped test session and verify its actual reply before retiring the lost row.
+- [ ] Measure send-to-receipt time and count actual deliveries separately. A receipt without the intended consumer's response fails the live check.
+
+## Outside the first dogfood run
+
+Do not wait for a new desktop UI, mobile access, continuous sync, crash failover, resource scheduling or VM provisioning. The [open questions](grilling.md#questions-to-revisit) remain open. A successful handoff does not establish recovery of running shells or Fabric tasks after a crash.
