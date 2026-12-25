@@ -24,7 +24,7 @@ Compare `session.id`, `session.cwd`, `session.pane` and `machines`. Activity can
 
 ## Move boundary
 
-Set `PI_FABRIC_ROOT` to the absolute path of the local Omarchy Fabric package before starting Pi. `target/release/connectoid check vps` is read-only. `disk_match` means the selected files match, not that Pi loaded them. `update_needed` applies only to Fabric. `pi_mismatch`, a missing prerequisite or a disconnected machine blocks the move. `CONNECTOID_REQUIRE_AGY=1` requires an `agy` executable, not proof of an ACP response.
+Set `PI_FABRIC_ROOT` to the absolute path of the local Omarchy Fabric package before starting Pi. `target/release/connectoid check vps` is read-only. `disk_match` means the selected files match, not that Pi loaded them. `update_needed` applies only to Fabric. `pi_mismatch`, a missing prerequisite or a disconnected machine blocks the move. `CONNECTOID_REQUIRE_AGY=1` requires an `agy` executable during read-only `check`. Selecting an `antigravity` model in Pi enables this requirement on both `/connectoid move` and `connectoid_move`, and cancels a queued move if Antigravity selection changes. During a confirmed move, Connectoid verifies destination `agy login --status`, ACP protocol v1 initialization (`agy acp --stdio`) and the requested `pi-antigravity-bridge` model in the destination probe before closing the source, launches the destination with `AGY_ENGINE=acp`, and rejects a resumed receipt with the wrong model without reopening a second writer. None of these checks sends a model prompt or proves a live ACP reply.
 
 One **Move** confirmation covers the displayed build on the selected Core machine. The mover rechecks the machine ID and build after queueing. It never installs Pi, dependencies or a different release. There is no standalone installer. The destination needs an existing Fabric installation, its dependencies, GNU tools and a writable package parent if an update is necessary.
 
@@ -85,7 +85,9 @@ PI_FABRIC_ROOT="$PWD/../pi-fabric" "$CONNECTOID_BIN" check vps
 bash tests/reference.sh
 for mode in ok pair switch retry late failed-resume ambiguous cancel cancel-copy wrong \
   replaced stale blocked symlink refuse-close full interrupted missing failed-load \
-  pi-mismatch rebound changed-build disconnected cancel-update cancel-changed wrong-cwd; do
+  pi-mismatch rebound changed-build disconnected cancel-update cancel-changed wrong-cwd \
+  agy-missing agy-signed-out agy-broken agy-no-bridge agy-other-model agy-ok agy-any \
+  agy-fallback agy-switch; do
   timeout 70s bash tests/local-move.sh "$mode"
 done
 for pass in 0 1 2 3 4 5; do
@@ -178,6 +180,20 @@ This verifies the [handoff after disconnect](planning/translation-plan.md#pr-4-m
 
 The upload rows are parts of the longer intervals. Do not add them together. In `pair`, both scripted consumers received their own prompt. The fixture counted zero crossed prompts and zero duplicate launches. In `wrong-cwd`, the copy succeeded but Pi reported the wrong folder. Recovery did not overwrite the mismatch or expose the injected error. In `cancel-changed`, the old CLI reported `refused` after the queue had accepted cancellation. The CLI, queue and outcome now agree on `cancelled`.
 
+### Antigravity readiness checks
+
+On 2026-12-25 at `a3ebc65`, the Forge release (`f6ce057604dfb74f0b7491f58e5a0311d3e81c4b59b46933e7107410650a7ce4`, identical to `target/prism/release/connectoid`) passed all 35 `tests/local-move.sh` scenarios, including nine `agy-*` cases: missing CLI on both Pi entry points (`agy-missing`), signed-out CLI (`agy-signed-out`), wrong JSON-RPC initialize ID (`agy-broken`), missing bridge (`agy-no-bridge`), wrong bridge model (`agy-other-model`), selected-model restore through Pi's session services (`agy-ok`), wildcard Antigravity requirement (`agy-any`), post-close wrong-model fallback returning `recovery_needed` with one launch (`agy-fallback`), and queued cancellation on model change (`agy-switch`).
+
+Both Cargo (`d0970eb93b0c392b0703ca160a5041fe9ff7204938eac0461c7b6a8a43fca61c`) and Forge passed 25 Rust tests, `tests/pi-status.mjs`, `tests/parity.mjs`, `tests/local-move.sh pair`, and both read-only `vps` checks (`disk_match` by default; `missing_agy` with `CONNECTOID_REQUIRE_AGY=1`). `tests/reference.sh`, `tests/status-pair.sh`, `bun run check`, `cargo fmt --check`, `cargo clippy --locked --offline --all-targets -- -D warnings`, and `shellcheck -S warning tests/*.sh tests/fixtures/hc` also passed.
+
+Live checks on Omarchy (`agy 1.6.4`, `../pi-extensions` `9de2a10e`, `../pi-fabric` `b6b18c0a`):
+
+- A disposable Pi running `antigravity/gemini-4-hydrogen` ran `/connectoid move vps /home/utopia/connectoid-dogfood` with no manual `CONNECTOID_REQUIRE_AGY` flag and stopped at `missing_agy` before confirmation, with zero model turns and `null` progress.
+- Running the mover's shell protocol against the local `agy` binary matched `Signed in as` and returned ACP protocol version 1 from `Antigravity ACP Server`.
+- Running the production probe locally with `CONNECTOID_PROBE_AGY=gemini-4-hydrogen` reported `read: true`, `agyModel: "gemini-4-hydrogen"`, and non-stale Fabric runtime.
+
+`vps` (`utopia-1`) still lacks `agy` and `pi-antigravity-bridge`, so no live Antigravity handoff or ACP reply has run on the VPS yet.
+
 ### Changed paths since `d2ef06f`
 
 Run `git diff --name-only d2ef06f..HEAD` on `work/pi-handoff`.
@@ -188,6 +204,7 @@ docs/planning/README.md
 docs/planning/translation-plan.md
 pi/index.ts
 pi/receipt.ts
+src/antigravity.rs
 src/environment.rs
 src/fabric.rs
 src/handoff.rs
