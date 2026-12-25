@@ -77,17 +77,37 @@ for build in cargo prism; do
 done
 bun run build --offline
 env -u CONNECTOID_BIN bun tests/pi-status.mjs
+# With a connected machine named vps, uuidgen and local Herdr Core:
+bash tests/status-pair.sh
 export CONNECTOID_BIN="$PWD/target/release/connectoid"
 bun tests/parity.mjs
 PI_FABRIC_ROOT="$PWD/../pi-fabric" "$CONNECTOID_BIN" check vps
 bash tests/reference.sh
 for mode in ok pair switch retry late failed-resume ambiguous cancel cancel-copy wrong \
   replaced stale blocked symlink refuse-close full interrupted missing failed-load \
-  pi-mismatch rebound changed-build disconnected cancel-update; do
+  pi-mismatch rebound changed-build disconnected cancel-update cancel-changed wrong-cwd; do
   timeout 70s bash tests/local-move.sh "$mode"
 done
 for pass in 0 1 2 3 4 5; do
   for mode in ok pair; do CONNECTOID_TRACE=timing bash tests/local-move.sh "$mode"; done
+done
+```
+
+## Local move outcomes
+
+After a mover claims a job, it records the outcome in a private `~/.local/state/connectoid/outcome.<random>.json` file on the source. Progress files remain separate. Status, preflight and declining Move create no outcome. There is no upload. A write failure warns without triggering a second handoff.
+
+The record contains only categories, counts, durations, booleans and nulls. `last_completed` names the last confirmed handoff stage. `outcome` is the final queue result. `resume` describes the destination attempt, even if Pi later reopens locally. `workspace_match` is null without evidence and false for a wrong destination folder. `model_override` stays null because Move has no model decision to override. Records do not include session IDs, machine names, prompts, paths, commands or errors.
+
+`queue_ms` includes pre-close waiting and readiness polling outside staging. `staging_ms` includes preflight, copies and the runtime probe across attempts. `close_to_ready_ms` runs from confirmed source closure to verified destination readiness, or stays null. `retries` counts additional staging attempts, not idle polls. Each transfer records the payload category, bytes acknowledged by Core, upload and verification time, and verification result. Bytes exclude transport framing. The final transcript is a complete refreshed copy, not a delta.
+
+```sh
+export CONNECTOID_BIN="$PWD/target/release/connectoid"
+for mode in pair wrong-cwd cancel-changed; do
+  CONNECTOID_TRACE=metrics bash tests/local-move.sh "$mode"
+done
+for pass in 0 1 2 3 4 5; do
+  CONNECTOID_TRACE=metrics bash tests/local-move.sh retry
 done
 ```
 
@@ -101,7 +121,7 @@ At `d2ef06f`, Rust/Cargo 1.100.1 and Forge 0.2.3 passed the same 21 tests agains
 
 At `d2ef06f`, Pi stopped before confirmation for a stale host. It treated a Pi version mismatch as an update too. `5c43535` separated Pi mismatch from Fabric drift. `ffa7690` added selected-build approval, staged verification and a second read on resume. The simulated Core now passes the actual `--session` and `-e` arguments through to Pi. Without `-e`, the configured copy also registered `fabric_exec` and the receiver rejected the conflict.
 
-**Final code, `9526c54`.** The independent reviewer of `ffa7690` noted that a machine alias could change between checking the ID and running `hc exec`. Core accepted the same read-only probe by ID. The final code uses that ID for `exec` and `run` as well as checking the alias. Simulated Core rejects a name in either position. No live `hc run --on` was attempted.
+**Machine binding at `9526c54`.** The independent reviewer of `ffa7690` noted that a machine alias could change between checking the ID and running `hc exec`. Core accepted the same read-only probe by ID. The final code uses that ID for `exec` and `run` as well as checking the alias. Simulated Core rejects a name in either position. No live `hc run --on` was attempted.
 
 Cargo 1.100.1 and Forge 0.2.3 each passed 24 Rust tests against the unchanged lockfile. The default release matched the separate Forge build byte for byte (SHA-256 `d9849fb81618776c469dfb14b3264b62c35a8836aae27c9fea8b9038a248d2ba`). All 24 scenarios passed on that executable. Both toolchains passed Pi status, six snapshot comparisons, queue and resume checks, the A/B test and the read-only `vps` check. The Linux mover, 5 rail tests, 29 daemon tests, two-home reproduction, TypeScript, rustfmt, Clippy and ShellCheck passed. Contour flagged branching in `pi/index.ts` and did not analyze Rust. The final ID change was reviewed and tested locally, not independently signed off.
 
@@ -110,6 +130,27 @@ Cargo 1.100.1 and Forge 0.2.3 each passed 24 Rust tests against the unchanged lo
 **Timing at `ffa7690`.** Five warm runs after one discarded pair, default Forge release, local disposable homes and simulated Core. Median read-only check: 58 ms current (51–64), 57 ms stale (51–64). Median setup, from the last receipt-file check through the first post-probe workspace recheck: 1,900 ms current (1,837–2,358), 2,221 ms with update (2,197–2,471). Each current run installed zero copies. Each stale run installed one on the selected host. This measures setup, not network transfer or model latency. On the actual connected VPS, five warm alternating read-only checks took 2,272 ms median at `d2ef06f` and 2,745 ms at `ffa7690`. Both reported drift. The baseline had no successful update path.
 
 **Live gate.** The connected `vps` reports Pi 1.11.0, a different Fabric build and no `agy` on the checked PATH. No VPS installation, project transfer, model turn, close or disconnect has run. Get an approved disposable project and VPS parent, verify model access and confirm Move in B. Check A’s answer before disconnecting Omarchy, then B’s history and Fabric read. Repeat busy and cancelled. See the [acceptance checklist](planning/translation-plan.md#pr-4-move-b-and-recover-if-it-fails).
+
+### Dogfood measurements
+
+`810b9d8` added the paired status check. `3bd8743` added the outcome record, corrected a cancellation race and passed 25 Rust tests under both Cargo and Forge. The default Forge release (`c5cab2e343cad465ba263d15fbb607f6849e799e600603d446b3f9ee45473a68`) passed all 26 local scenarios. Both releases passed status, parity, the simulated A/B handoff and the read-only VPS check. The reference mover, 5 rail tests, 29 daemon tests and static checks passed.
+
+**Local Core.** Two labelled Pi SDK sessions shared a cwd in separate Herdr terminals. Each ran one warm-up, five timed commands and one scripted “Is my VPS ready?” turn. The model received the native tool result through Fabric. Every request used one `hc ls` and one `hc get`. The wrapper rejected other Core operations. The ten connected refreshes took 15–21 ms from command to notification. A second pair with `machines` filtered to `[]` took 19–21 ms. This includes the wrapper and concurrent test load. It does not prove routing by a real model or a machine with no configured VPS.
+
+**Simulated transfer.** The `retry` fixture now disconnects after the move queues. It makes B busy on reconnect, changes the edit after the first copy, and checks that B reads the completed edit. The receiver verified the bytes independently. These are medians and ranges over five warm runs on local disposable homes. They include process startup, concurrent tests and transport simulation. They are not estimates of VPS latency or a speedup.
+
+| Interval | Median ms | Range ms | Payload bytes per run |
+| --- | ---: | ---: | ---: |
+| Queue and readiness polling | 1,553 | 1,548–1,574 | |
+| Staging across both attempts | 4,438 | 3,874–5,451 | |
+| First project upload | 39 | 24–45 | 51,200 |
+| Repeat project upload | 36 | 29–44 | 51,200 |
+| First initial transcript | 40 | 26–54 | 253 |
+| Repeat initial transcript | 35 | 29–47 | 253 |
+| Final refreshed transcript | 35 | 32–49 | 373 |
+| Confirmed close to readiness | 2,183 | 1,960–2,957 | |
+
+The upload rows are parts of the longer intervals. Do not add them together. In `pair`, both scripted consumers received their own prompt. The fixture counted zero crossed prompts and zero duplicate launches. In `wrong-cwd`, the copy succeeded but Pi reported the wrong folder. Recovery did not overwrite the mismatch or expose the injected error. In `cancel-changed`, the old CLI reported `refused` after the queue had accepted cancellation. The CLI, queue and outcome now agree on `cancelled`.
 
 ### Changed paths since `d2ef06f`
 
@@ -123,15 +164,21 @@ pi/index.ts
 pi/receipt.ts
 src/environment.rs
 src/fabric.rs
+src/handoff.rs
 src/lib.rs
 src/main.rs
+src/metrics.rs
 src/mover.rs
+src/queue.rs
 src/transport.rs
 tests/fixtures/hc
 tests/handoff.rs
 tests/local-move.sh
 tests/pair.mjs
 tests/parity.mjs
+tests/pi-status.mjs
 tests/readiness.rs
 tests/receiver.mjs
+tests/status-pair.sh
+tests/status.rs
 ```

@@ -6,7 +6,7 @@
 
 **Next: verify the selected VPS before the live handoff.** The [translation checklist](translation-plan.md#reading-the-checklist) separates local proof from live acceptance. A confirmed move now stages and exercises the selected Omarchy Fabric build in disposable tests. The [read-only VPS check](../handoff.md#selected-destination-checks) still reports `update_needed`. It did not install anything.
 
-Get an approved disposable project and absolute workspace parent on `vps`, verify the intended model can answer there and confirm Move once in B. Run the [A/B, busy and cancellation checks](translation-plan.md#pr-4-move-b-and-recover-if-it-fails) with an agreed Omarchy disconnect before PR 5. [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination) remains open. A failed setup stops the move without choosing a fallback.
+Get approval for the disposable VPS workspace before transferring anything. `/home/utopia/connectoid-dogfood` was unused at inspection. Verify model access there and confirm Move once in B. Check the [local outcome record](../handoff.md#local-move-outcomes) during the [A/B, busy and cancellation checks](translation-plan.md#pr-4-move-b-and-recover-if-it-fails). Agree on the Omarchy disconnect before testing offline behavior. PR 5 waits for that proof. [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination) remains open.
 
 The [reference checks](reflex-notes.md#reference-checks-to-rerun) passed, but the [two-home experiment](reflex-notes.md#two-disposable-homes) reproduced an overwrite and a missing file after a successful `sync`. Preserve the queue and recovery behavior. Apply Q8 and Q10 before closing the original Pi session.
 
