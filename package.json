@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "pi": { "extensions": ["./pi/index.ts"] },
-  "scripts": { "check": "tsc --noEmit" },
+  "scripts": {
+    "build": "\"$HOME/.forge/bin/rforge\" build --locked --release --no-llvm-fallback",
+    "check": "tsc --noEmit"
+  },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@types/node": "^24",
