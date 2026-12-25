@@ -143,7 +143,19 @@ On 2026-12-25, the owner approved `/home/utopia/connectoid-dogfood` on `vps`. Co
 - **Cancelled, Cargo.** A second disposable B was waiting for a local tool result. We confirmed Move, verified `queued` and used `/connectoid cancel`. The outcome recorded zero uploads. No new directory, remote session or pane appeared. B completed its original turn locally.
 - **Busy B, Cargo.** We repeated the request during another tool call and let the turn finish. One B resumed automatically. The final answer appeared once in its history. B recalled that answer and its own marker and read the edit through Fabric. A answered locally. Neither received the other's follow-up.
 
-Both moves reused the verified Fabric build without uploading it again. We exited the test sessions and retained the private copies. **Omarchy stayed online.** The [offline run](planning/translation-plan.md#pr-4-move-b-and-recover-if-it-fails) still needs an agreed disconnect and an independent way to reach the VPS. `agy` was not on the VPS path. No Antigravity or skill check ran.
+Both moves reused the verified Fabric build without uploading it again. We exited the test sessions and retained the private copies. Omarchy stayed online for these runs.
+
+### Handoff with the desktop link blocked
+
+On 2026-12-25 at `42beb00`, we repeated the handoff on `utopia-1`, the Tailscale name for `vps`. The Forge release matched `64576c1`. A answered locally after the moves. Each remote Pi had the original session ID, the mapped working directory and zero new turns. The source records after each JSONL header matched the destination prefix byte for byte.
+
+A job on the VPS checked that it could reach Omarchy over IPv4 and IPv6. We blocked traffic in both directions between the two Tailscale peers for 34 seconds. The temporary rules expired automatically. The job waited for both ping and TCP port 22 to fail on both addresses before sending distinct follow-ups through the VPS's own `hc`. It checked the link during the turns and again after both replies, then verified that connectivity returned.
+
+- Idle and busy B each received one prompt. Each ran `fabric_exec` once. The last assistant message in each transcript contained its own original UUID and the exact uncommitted edit. Neither value was in the follow-up. Neither session received another session's prompt. A received neither remote follow-up.
+- The busy move waited for the tool call to finish. Its final reply appeared once in the transferred history. A separate cancellation while queued recorded zero uploads, launched no receiver and let the local turn finish.
+- Core reported a lost connection on the first read after the interruption. We read the existing results after reconnection without sending either prompt again. The private `verify.gKrqlpWb/` directory under the approved parent contains the observer, event log and two result files. All test terminals exited.
+
+This verifies the [handoff after disconnect](planning/translation-plan.md#pr-4-move-b-and-recover-if-it-fails). The desktop stayed powered on. The [fresh login and restart check](planning/grilling.md#q12-what-if-pi-needs-a-login-on-the-vps) remains separate.
 
 ### Dogfood measurements
 

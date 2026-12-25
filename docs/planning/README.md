@@ -4,9 +4,9 @@
 
 ## Resume here
 
-**Next: agree on the Omarchy disconnect and independent VPS access.** The owner approved `/home/utopia/connectoid-dogfood` on `vps`. The [connected handoffs](../handoff.md#live-vps-handoff) passed with both builds at `64576c1`. A answered locally. Idle and busy B resumed on the VPS and read the uncommitted edit through Fabric. A queued cancellation left B local and transferred nothing.
+**Next: verify independent VPS startup.** The [handoff with the desktop link blocked](../handoff.md#handoff-with-the-desktop-link-blocked) passed at `42beb00`. The VPS ran both follow-ups itself. Idle and busy B each recalled the right marker and read the edit through Fabric. The cancelled move launched nothing.
 
-Repeat the [A/B check](translation-plan.md#pr-4-move-b-and-recover-if-it-fails) with a fresh disposable pair. Verify A before disconnecting Omarchy. From a separate client, ask B for its marker and a new file read after the disconnect. The [independent setup check](translation-plan.md#pr-3-check-the-selected-vps) also needs selected skills and a real Antigravity reply. `agy` was missing. Keep PR 5 on hold. [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination) remains open.
+The [PR 3 check](translation-plan.md#pr-3-check-the-selected-vps) still needs a fresh Pi session with Omarchy off, an included skill and a real Antigravity reply. `agy` was missing. [Q12](grilling.md#q12-what-if-pi-needs-a-login-on-the-vps) also calls for direct access from another device and a repeat after restarting Pi. The autonomous job tested resumed sessions, not that login path. [Q17](grilling.md#q17-what-if-the-latest-build-fails-on-the-destination) remains open.
 
 The [reference checks](reflex-notes.md#reference-checks-to-rerun) passed, but the [two-home experiment](reflex-notes.md#two-disposable-homes) reproduced an overwrite and a missing file after a successful `sync`. Preserve the queue and recovery behavior. Apply Q8 and Q10 before closing the original Pi session.
 
